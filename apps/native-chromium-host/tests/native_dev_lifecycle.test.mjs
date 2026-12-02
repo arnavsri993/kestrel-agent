@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { isNativeDevSource, runNativeDevLoop, stopNativeDevProcess } from "../../../scripts/dev-native-chromium-host.mjs";
+import { VAULT_CEF_RUNTIME_ENV } from "../../../scripts/native-vault-runtime-selection.mjs";
+
+test("desktop development without vault-enabled Chromium stops before building or preparing a profile", () => {
+	const env = { ...process.env };
+	delete env[VAULT_CEF_RUNTIME_ENV];
+	const script = fileURLToPath(new URL("../../../scripts/dev-native-chromium-host.mjs", import.meta.url));
+	const result = spawnSync(process.execPath, [script, "--durable"], { env, encoding: "utf8", timeout: 3_000 });
+	assert.ifError(result.error);
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, new RegExp(VAULT_CEF_RUNTIME_ENV));
+	assert.equal(result.stdout, "");
+});
 
 async function until(predicate) {
 	const deadline = Date.now() + 3_000;

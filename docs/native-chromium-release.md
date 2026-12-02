@@ -2091,7 +2091,8 @@ This checkpoint is not a release-ready claim.
 ## Run and verify
 
 ```sh
-corepack pnpm dev:desktop:chromium
+KESTREL_NATIVE_VAULT_CEF_RUNTIME=/absolute/path/to/reviewed/cef-distribution \
+  corepack pnpm dev:desktop:chromium
 corepack pnpm build:native-chromium-host
 corepack pnpm test:chromium-ui
 KESTREL_NATIVE_TEST_APP="$PWD/.tmp/native-job-conflict-host/Kestrel.app" \
@@ -2108,11 +2109,13 @@ KESTREL_TEST_LOCAL_MODEL="your-installed-model:tag" \
   corepack pnpm test:chromium-first-run
 ```
 
-Development uses an isolated durable profile under
-`~/Library/Application Support/Kestrel Native/Development`. The test commands
-own disposable profiles and remove only those profiles on exit. Neither path
-opens or imports the existing Electron profile. `dev:native-extensions` remains
-an isolated extension workbench, rather than the desktop UI.
+The desktop launcher requires the reviewed vault-enabled CEF distribution before
+it starts a build. Development uses an isolated durable profile under
+`~/Library/Application Support/Kestrel Native/Development Vault`. The old
+`Development` directory remains available for recovery. The test commands own
+disposable profiles and remove them on exit. The native desktop never opens or
+imports the Electron profile. `dev:native-extensions` opens the isolated
+extension workbench, which can run with stock CEF.
 
 The portable credential broker no longer imports Electron. Electron supplies
 its own secure-storage adapter explicitly; native development uses the

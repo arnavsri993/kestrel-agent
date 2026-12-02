@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { selectNativeVaultRuntime, VAULT_CEF_RUNTIME_ENV } from "./native-vault-runtime-selection.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const root = resolve(dirname(script), "..");
@@ -165,9 +166,14 @@ async function main() {
 		return;
 	}
 	const extensionWorkbench = process.argv.includes("--extensions");
+	if (!extensionWorkbench && !selectNativeVaultRuntime()) {
+		console.error(`Kestrel's Chromium desktop requires a vault-enabled engine. Set ${VAULT_CEF_RUNTIME_ENV} to an absolute path to a reviewed local CEF distribution and run the command again.`);
+		process.exitCode = 1;
+		return;
+	}
 	const durableProfile = process.argv.includes("--durable");
 	const profile = durableProfile
-		? join(homedir(), "Library", "Application Support", "Kestrel Native", "Development")
+		? join(homedir(), "Library", "Application Support", "Kestrel Native", extensionWorkbench ? "Development" : "Development Vault")
 		: await mkdtemp(join(tmpdir(), "kestrel-native-chromium-dev-"));
 	await mkdir(profile, { recursive: true, mode: 0o700 });
 	console.log(`Using ${durableProfile ? "durable isolated" : "disposable isolated"} native profile at ${profile}`);
