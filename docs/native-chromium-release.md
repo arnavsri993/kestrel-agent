@@ -2117,6 +2117,17 @@ disposable profiles and remove them on exit. The native desktop never opens or
 imports the Electron profile. `dev:native-extensions` opens the isolated
 extension workbench, which can run with stock CEF.
 
+If the custom frame loses address-bar focus, open the already-built development
+app with Chromium's built-in tabs and address bar. The Kestrel workspace and
+local vault use the same development profile. Quit any instance using that
+profile before opening it again.
+
+```sh
+open -a "$PWD/.tmp/native-chromium-host/Kestrel.app" --args \
+  --kestrel-chromium-desktop --kestrel-durable-profile --kestrel-native-toolbar \
+  --kestrel-cache-path "$HOME/Library/Application Support/Kestrel Native/Development Vault"
+```
+
 The portable credential broker no longer imports Electron. Electron supplies
 its own secure-storage adapter explicitly; native development uses the
 already-opened native profile key. `test:chromium-provider-store` runs the

@@ -218,11 +218,13 @@ void KestrelChromiumApp::OnBeforeCommandLineProcessing(
       command_line->RemoveSwitch("disable-extensions");
       command_line->AppendSwitchWithValue("load-extension", desktop_ui_path_);
 #if defined(KESTREL_NATIVE_BROWSER_FRAME) && KESTREL_NATIVE_BROWSER_FRAME
-      command_line->AppendSwitch("kestrel-browser-frame");
-      command_line->AppendSwitchWithValue("kestrel-shell-extension-id",
-                                          desktop_ui_extension_id_);
-      command_line->AppendSwitchWithValue("kestrel-shell-extension-path",
-                                          desktop_ui_path_);
+      if (!command_line->HasSwitch("kestrel-native-toolbar")) {
+        command_line->AppendSwitch("kestrel-browser-frame");
+        command_line->AppendSwitchWithValue("kestrel-shell-extension-id",
+                                            desktop_ui_extension_id_);
+        command_line->AppendSwitchWithValue("kestrel-shell-extension-path",
+                                            desktop_ui_path_);
+      }
 #endif
     }
     const bool mock_keychain =

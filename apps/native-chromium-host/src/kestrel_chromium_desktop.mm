@@ -740,7 +740,7 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     if (!positional_only && !arg.empty() && arg[0] == '-') {
       cef_arguments.push_back(argv[i]);
       if (arg == "--kestrel-chromium-desktop" || arg == "--kestrel-durable-profile" ||
-          arg == "--kestrel-test-profile-key" ||
+          arg == "--kestrel-test-profile-key" || arg == "--kestrel-native-toolbar" ||
           arg.rfind("-psn_", 0) == 0 || arg.find('=') != std::string::npos) continue;
       skip_option_value = true;
       continue;
@@ -863,7 +863,7 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     if (!bytes || bytes.length > 1'048'576) return;
     NSMutableData* line = [bytes mutableCopy]; [line appendBytes:"\n" length:1];
     @try { [input.fileHandleForWriting writeData:line]; } @catch (NSException*) { /* Broker shutdown settles its pending requests. */ }
-  }, kNativeBrowserFrameEnabled);
+  }, kNativeBrowserFrameEnabled && !HasArgument(argc, argv, "--kestrel-native-toolbar"));
   desktop_broker_input = input.fileHandleForWriting;
   const std::string key_profile(core_profile.fileSystemRepresentation);
   const auto key_owner = native_core_key_dispatcher.BeginOwner(
