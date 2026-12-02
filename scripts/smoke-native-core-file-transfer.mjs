@@ -88,7 +88,12 @@ try {
 	const denied = await apply(false); assert.equal(denied.ok, false); assert.equal(denied.error.code, "PLAN_NOT_ACCEPTED"); assert.deepEqual(await readdir(dirname(target)), []);
 	phase("unaccepted-plan-cannot-publish-a-database");
 	const applied = await apply(true); assert.equal(applied.ok, true); assert.equal(applied.receipt.activationPerformed, false);
-	assert.equal((await stat(target)).mode & 0o777, 0o600); assert.equal((await stat(target)).nlink, 1); assert.deepEqual(await readdir(dirname(target)), ["kestrel.sqlite"]);
+	const recoveryJournal = target + ".kestrel-transfer-journal";
+	assert.equal((await stat(target)).mode & 0o777, 0o600);
+	assert.equal((await stat(target)).nlink, 1);
+	assert.equal((await stat(recoveryJournal)).mode & 0o777, 0o600);
+	assert.deepEqual((await readdir(dirname(target))).sort(), ["kestrel.sqlite", "kestrel.sqlite.kestrel-transfer-journal"]);
+	const journalBefore = await readFile(recoveryJournal);
 	const restored = new KestrelDatabase(target, destinationKey);
 	try { assert.equal(restored.listRuntimeMessages("generated-transfer-session")[0]?.content, fixtureText); assert.deepEqual(restored.getPrivateState("generated-private-transfer-state"), { text: fixtureText }); }
 	finally { restored.close(); }
@@ -104,6 +109,7 @@ try {
 	assert.deepEqual(await readFile(target), laterBytes); assert.deepEqual(await readFile(source), before);
 	const discarded = await worker.request("discard-recovery", { recoveryId: applied.recoveryId }); assert.equal(discarded.ok, true);
 	await worker.stop();
+	assert.deepEqual(await readFile(recoveryJournal), journalBefore);
 	phase("recovery-refuses-to-discard-later-native-work-and-private-worker-stops");
 	const malformed = startWorker();
 	malformed.child.stdin.end(JSON.stringify({ requestId: randomUUID(), untrusted: fixtureText + "x".repeat(65_536) }) + "\n");
