@@ -29,6 +29,8 @@ jobs:
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm exec playwright install chromium
+      - name: Install Electron before Vitest
+        run: corepack pnpm --filter @kestrel/desktop exec install-electron
       - run: corepack pnpm typecheck
       - run: corepack pnpm test
       - run: KESTREL_SOURCE_BENCHMARK_REPORT=.tmp/source-ingestion-benchmark/ci.json corepack pnpm benchmark:source-ingestion
@@ -75,7 +77,6 @@ jobs:
       - run: corepack pnpm build:desktop
       - run: corepack pnpm benchmark:browser-agent --report .tmp/browser-agent-benchmark/ci-development.json
       - run: corepack pnpm test:desktop-file-icon-guard
-      - run: corepack pnpm test
       - run: corepack pnpm test:desktop-smoke
       - run: corepack pnpm test:desktop-single-instance
       - run: corepack pnpm test:desktop-restart-recovery
