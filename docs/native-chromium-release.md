@@ -7,6 +7,14 @@ from a private first-party MV3 extension. The agent companion uses Chromium's
 side panel. There is no AppKit window reparenting, clipped duplicate shell, or
 Electron process in this path.
 
+## Current Store and app status — 2026-12-04
+
+The official [uBlock Origin Lite listing](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) reports version `2026.1127.1828`, updated December 1. The older retained generated Store checkpoints no longer have their temporary profile directories, so they cannot be resumed for a version-upgrade check.
+
+A fresh disposable native candidate using CEF `156.0.15+gcf671c0+chromium-156.0.8078.80` (framework SHA256 `4c6ddd65520cb38bca9f755d329e76cfab5bd2553b3cd4e9e1b68a33393f8e98`) passed ten generated production-vault desktop smoke phases and exited cleanly. The Chrome Web Store then displayed “Item not available” and required sign-in before installation could begin. No Store extension was installed and no update query ran, so this is not Store parity or upgrade acceptance. The failed-run receipt is retained in `.tmp/native-store-current-dec04/`; its generated isolated profile remains at `/private/var/folders/l5/d0z3k_ys6k1438bnft2gqy880000gn/T/kestrel-chromium-desktop-canary-1RElQx`.
+
+The canonical `/Applications/Kestrel.app` remains the existing Electron installation. It and its profile were not used or changed during this candidate run.
+
 ## Cached source-host export, 2026-11-14
 
 An updated packaged Apple Silicon source host exposes **Kestrel → Prepare
