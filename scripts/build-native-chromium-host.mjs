@@ -148,6 +148,9 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		await mkdir(join(paths.app, "Contents", "MacOS"), { recursive: true });
 		await mkdir(paths.frameworks, { recursive: true });
 		await mkdir(paths.resources, { recursive: true });
+		// The sidecar launches from this bundle, outside the repository package.
+		// Give its .js entry and local modules an explicit ESM package boundary.
+		await writeFile(join(paths.resources, "package.json"), '{"type":"module"}\n');
 		await copyFile(
 			join(nativeHostRoot, "build", "Info.plist"),
 			join(paths.app, "Contents", "Info.plist"),

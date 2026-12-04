@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isNativeDevSource, runNativeDevLoop, stopNativeDevProcess } from "../../../scripts/dev-native-chromium-host.mjs";
+import { isNativeDevSource, isNativeDevSourceChange, runNativeDevLoop, stopNativeDevProcess } from "../../../scripts/dev-native-chromium-host.mjs";
 import { VAULT_CEF_RUNTIME_ENV } from "../../../scripts/native-vault-runtime-selection.mjs";
 
 test("desktop development without vault-enabled Chromium stops before building or preparing a profile", () => {
@@ -50,6 +50,14 @@ function fixture(overrides = {}) {
 test("source filter includes native, renderer, Core, scripts and manifests; ignores generated outputs", () => {
 	for (const path of ["apps/native-chromium-host/src/main.mm", "apps/desktop/src/renderer/App.tsx", "packages/core/src/index.ts", "scripts/build-native-ui.mjs", "package.json"]) assert.equal(isNativeDevSource(path), true, path);
 	for (const path of [".tmp/app/file", "release/Kestrel.app", "node_modules/foo", "packages/core/dist/file.js", "apps/desktop/out/main.js", "apps/desktop/build/agent-core-sidecar.cjs", "scripts/foo.mjs.tmp", "apps/foo/.cache/output", ".git/index", undefined]) assert.equal(isNativeDevSource(path), false, String(path));
+});
+
+test("native shell reads do not trigger rebuilds unless its source content changed", () => {
+	const path = "apps/native-chromium-host/resources/kestrel-shell/index.html";
+	assert.equal(isNativeDevSource(path), true);
+	assert.equal(isNativeDevSourceChange(path, "same shell", "same shell"), false);
+	assert.equal(isNativeDevSourceChange(path, "old shell", "new shell"), true);
+	assert.equal(isNativeDevSourceChange("apps/native-chromium-host/src/main.mm"), true);
 });
 
 test("debounces changes and completes shutdown before rebuilding", async () => {

@@ -10,6 +10,8 @@ const supplied = process.env.KESTREL_NATIVE_TEST_APP;
 if (!supplied) throw new Error("Set KESTREL_NATIVE_TEST_APP to a disposable candidate. No app was launched.");
 const candidate = await realpath(resolve(supplied));
 if (candidate === "/Applications/Kestrel.app" || candidate.startsWith("/Applications/Kestrel.app/")) throw new Error("The canonical app cannot be used for this test.");
+const resourceManifest = JSON.parse(await readFile(join(candidate, "Contents/Resources/package.json"), "utf8"));
+assert.equal(resourceManifest.type, "module", "Packaged native resources must define their Node module scope.");
 const executable = join(candidate, "Contents/MacOS/Kestrel");
 const profile = await mkdtemp(join(tmpdir(), "kestrel-default-launch-"));
 const launchLogs = await mkdtemp(join(tmpdir(), "kestrel-default-launch-logs-"));

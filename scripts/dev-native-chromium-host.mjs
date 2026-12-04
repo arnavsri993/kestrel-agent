@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { watch } from "node:fs";
+import { readFileSync, watch } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -9,15 +9,25 @@ import { selectNativeVaultRuntime, VAULT_CEF_RUNTIME_ENV } from "./native-vault-
 
 const script = fileURLToPath(import.meta.url);
 const root = resolve(dirname(script), "..");
+const shellIndexSource = "apps/native-chromium-host/resources/kestrel-shell/index.html";
+
+function normalizedFilename(filename) {
+	return String(filename).replaceAll("\\", "/");
+}
 
 export function isNativeDevSource(filename) {
 	if (!filename) return false;
-	const parts = String(filename).replaceAll("\\", "/").split("/");
+	const parts = normalizedFilename(filename).split("/");
 	if (parts.some((part) => [".git", ".tmp", "release", "node_modules", "dist", "out", "coverage", ".cache"].includes(part))) return false;
 	if (parts.some((part) => part.endsWith(".tmp") || part.endsWith("~") || part.endsWith(".swp"))) return false;
 	if (parts.join("/") === "apps/desktop/build/agent-core-sidecar.cjs") return false;
 	return ["apps", "packages", "scripts"].includes(parts[0]) ||
 		["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"].includes(parts.join("/"));
+}
+
+export function isNativeDevSourceChange(filename, previousShellContent, currentShellContent) {
+	if (!isNativeDevSource(filename)) return false;
+	return normalizedFilename(filename) !== shellIndexSource || previousShellContent !== currentShellContent;
 }
 
 function groupExists(pid) {
@@ -172,6 +182,8 @@ async function main() {
 		return;
 	}
 	const durableProfile = process.argv.includes("--durable");
+	const shellIndexPath = join(root, shellIndexSource);
+	let shellIndexContent = readFileSync(shellIndexPath, "utf8");
 	const profile = durableProfile
 		? join(homedir(), "Library", "Application Support", "Kestrel Native", extensionWorkbench ? "Development" : "Development Vault")
 		: await mkdtemp(join(tmpdir(), "kestrel-native-chromium-dev-"));
@@ -191,7 +203,19 @@ async function main() {
 				return child;
 			},
 			subscribe: (changed, failed) => {
-				const watcher = watch(root, { recursive: true }, (_event, filename) => { if (isNativeDevSource(filename)) changed(); });
+				const watcher = watch(root, { recursive: true }, (_event, filename) => {
+					if (!isNativeDevSource(filename)) return;
+					if (normalizedFilename(filename) === shellIndexSource) {
+						// Copying the native shell can emit a watch event for this source
+						// without changing its contents. Keep real edits live-reloadable.
+						let nextContent;
+						try { nextContent = readFileSync(shellIndexPath, "utf8"); }
+						catch { nextContent = undefined; }
+						if (!isNativeDevSourceChange(filename, shellIndexContent, nextContent)) return;
+						shellIndexContent = nextContent;
+					}
+					changed();
+				});
 				watcher.on("error", failed);
 				return () => watcher.close();
 			},
