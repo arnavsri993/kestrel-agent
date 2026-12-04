@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADVISORY, ALLOWED_PATHS, BRACE, EXPIRES, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyManifest, verifySourceHashes } from "./audit-minimatch-policy.mjs";
+import { ALLOWED_PATHS, BRACE, CROSS_SPAWN_SAFE_VERSION, MINIMATCH_SAFE_VERSION, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, TAR_SAFE_VERSION, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyManifest, verifySourceHashes } from "./audit-minimatch-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -45,34 +45,47 @@ function verifyConfiguration() {
   const lock = yaml.load(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"));
   verifyManifest(workspace, lock, { ...Object.fromEntries(Object.keys(PATCHES).map(version => [version, hash(join(root, "patches", `minimatch@${version}.patch`))])), picomatch: hash(join(root, "patches", "picomatch@4.0.5.patch")) });
 }
-function verifyInstalled(accepted) {
+function verifyPackageVersion(consumer, name, expected) {
+  const packagePath = consumer.resolve(`${name}/package.json`);
+  const actual = JSON.parse(readFileSync(packagePath, "utf8")).version;
+  if (actual !== expected) throw new Error(`${name} resolved to ${actual}; expected ${expected}.`);
+}
+function verifyInstalled() {
   const verified = new Set();
-  for (const finding of accepted) {
-    if (finding.module === "picomatch") {
-      const storeEntry = readdirSync(join(root, "node_modules/.pnpm")).find(entry => entry.startsWith(`picomatch@${finding.version}_patch_hash=${PICOMATCH_PATCH}`));
-      if (!storeEntry) throw new Error("Patched picomatch store entry is missing.");
-      const packagePath = join(root, "node_modules/.pnpm", storeEntry, "node_modules/picomatch/package.json");
-      const sourcePath = join(dirname(packagePath), "lib/parse.js");
-      if (JSON.parse(readFileSync(packagePath, "utf8")).version !== finding.version || !packagePath.includes(`picomatch@${finding.version}_patch_hash=${PICOMATCH_PATCH}`) || hash(sourcePath) !== PICOMATCH_SOURCE) throw new Error("Installed picomatch is not the exact reviewed ReDoS backport.");
-      verified.add("picomatch");
-      continue;
-    }
-    const { consumer, entrypoint, manifest: packagePath } = resolveConsumer(finding.path);
+  for (const [path, version] of Object.entries(ALLOWED_PATHS)) {
+    const { consumer, entrypoint, manifest: packagePath } = resolveConsumer(path);
     const installedVersion = JSON.parse(readFileSync(packagePath, "utf8")).version;
-    if (installedVersion !== finding.version || !packagePath.includes(`minimatch@${finding.version}_patch_hash=${PATCHES[finding.version]}`)) throw new Error(`Resolved package identity does not match: ${finding.path}.`);
-    const entryFile = ["3.1.5", "5.1.9"].includes(finding.version) ? "minimatch.js" : "dist/commonjs/index.js";
-    if (entrypoint !== join(dirname(packagePath), entryFile)) throw new Error(`Resolved minimatch entrypoint changed: ${finding.path}.`);
+    if (installedVersion !== version || !packagePath.includes(`minimatch@${version}_patch_hash=${PATCHES[version]}`)) throw new Error(`Resolved package identity does not match: ${path}.`);
+    const entryFile = ["3.1.5", "5.1.9"].includes(version) ? "minimatch.js" : "dist/commonjs/index.js";
+    if (entrypoint !== join(dirname(packagePath), entryFile)) throw new Error(`Resolved minimatch entrypoint changed: ${path}.`);
     const braceManifest = consumer.resolve("brace-expansion/package.json");
     const braceRoot = dirname(braceManifest);
     const braceVersion = JSON.parse(readFileSync(braceManifest, "utf8")).version;
-    const sourceHashes = Object.fromEntries(Object.keys(SOURCES[finding.version]).map(file => [file, hash(join(dirname(packagePath), file))]));
+    const sourceHashes = Object.fromEntries(Object.keys(SOURCES[version]).map(file => [file, hash(join(dirname(packagePath), file))]));
     const braceHashes = Object.fromEntries(Object.keys(BRACE).map(file => [file, hash(join(braceRoot, file))]));
-    verifySourceHashes(finding.version, sourceHashes, braceHashes, braceVersion);
-    verified.add(finding.version);
+    verifySourceHashes(version, sourceHashes, braceHashes, braceVersion);
+    verified.add(version);
   }
-  // Exercise every reviewed installed version, including versions outside the
-  // advisory's current range, regardless of the scanner's reported subset.
-  if (Object.keys(PATCHES).some(version => !verified.has(version)) || !verified.has("picomatch")) throw new Error("Installed evidence does not cover every reviewed minimatch and picomatch backport; re-review the changed dependency graph.");
+  if (Object.keys(PATCHES).some(version => !verified.has(version))) throw new Error("Installed evidence does not cover every retained legacy minimatch backport.");
+  const desktop = createRequire(join(root, "apps/desktop/package.json"));
+  const builder = createRequire(desktop.resolve("electron-builder/package.json"));
+  const appBuilder = createRequire(builder.resolve("app-builder-lib/package.json"));
+  const universal = createRequire(appBuilder.resolve("@electron/universal/package.json"));
+  const builderUtil = createRequire(appBuilder.resolve("builder-util/package.json"));
+  const electronRebuild = createRequire(appBuilder.resolve("@electron/rebuild"));
+  const nodeGyp = createRequire(electronRebuild.resolve("node-gyp"));
+  const website = createRequire(join(root, "apps/website/package.json"));
+  const serve = createRequire(website.resolve("serve/package.json"));
+  const clipboardy = createRequire(serve.resolve("clipboardy"));
+  const execa = createRequire(clipboardy.resolve("execa"));
+  for (const consumer of [appBuilder, universal]) verifyPackageVersion(consumer, "minimatch", MINIMATCH_SAFE_VERSION);
+  for (const consumer of [appBuilder, nodeGyp]) verifyPackageVersion(consumer, "tar", TAR_SAFE_VERSION);
+  for (const consumer of [builderUtil, execa]) verifyPackageVersion(consumer, "cross-spawn", CROSS_SPAWN_SAFE_VERSION);
+  const storeEntry = readdirSync(join(root, "node_modules/.pnpm")).find(entry => entry.startsWith(`picomatch@${PICOMATCH_VERSION}_patch_hash=${PICOMATCH_PATCH}`));
+  if (!storeEntry) throw new Error("Patched picomatch store entry is missing.");
+  const packagePath = join(root, "node_modules/.pnpm", storeEntry, "node_modules/picomatch/package.json");
+  const sourcePath = join(dirname(packagePath), "lib/parse.js");
+  if (JSON.parse(readFileSync(packagePath, "utf8")).version !== PICOMATCH_VERSION || !packagePath.includes(`picomatch@${PICOMATCH_VERSION}_patch_hash=${PICOMATCH_PATCH}`) || hash(sourcePath) !== PICOMATCH_SOURCE) throw new Error("Installed picomatch is not the exact reviewed ReDoS backport.");
   const check = pnpm(["exec", "vitest", "run", "scripts/minimatch-compat.test.mjs", "scripts/picomatch-backport.test.mjs"]);
   process.stdout.write(check.stdout || "");
   process.stderr.write(check.stderr || "");
@@ -84,15 +97,12 @@ try {
   if (audit.stdout) process.stdout.write(audit.stdout.endsWith("\n") ? audit.stdout : `${audit.stdout}\n`);
   if (audit.stderr) process.stderr.write(audit.stderr);
   const report = parseAuditResult(audit);
-  const accepted = applyAuditPolicy(report, new Date(), acceptedFindings => {
+  const accepted = applyAuditPolicy(report, new Date(), () => {
     verifyConfiguration();
-    const picomatchFindings = acceptedFindings.filter(finding => finding.module === "picomatch");
-    if (!picomatchFindings.length) picomatchFindings.push({ version: PICOMATCH_VERSION, module: "picomatch" });
-    verifyInstalled([...Object.entries(ALLOWED_PATHS).map(([path, version]) => ({ path, version, module: "minimatch" })), ...picomatchFindings]);
+    verifyInstalled();
   });
-  if (accepted.length) {
-    console.log(`Reviewed development-only minimatch and picomatch backports and installed behavior were verified for ${accepted.length} paths. Minimatch exception expires ${EXPIRES}.`);
-  } else console.log("pnpm audit reported no findings.");
+  if (accepted.length) console.log(`Reviewed picomatch backport and upstream dependency floors were verified for ${accepted.length} paths.`);
+  else console.log("pnpm audit reported no findings; the picomatch backport and dependency floors were verified.");
 } catch (error) {
   console.error(`Dependency audit failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;

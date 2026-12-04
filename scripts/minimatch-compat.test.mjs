@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { MINIMATCH_SAFE_VERSION } from "./audit-minimatch-policy.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const temporary = [];
@@ -15,12 +16,12 @@ const builder = dependency(dependency(desktopRequire, "electron-builder"), "app-
 const asar = dependency(builder, "@electron/asar");
 const glob = dependency(asar, "glob");
 const filelist = dependency(dependency(dependency(builder, "ejs"), "jake"), "filelist");
-const universal = dependency(builder, "@electron/universal");
-const consumers = { "3.1.5": glob, "5.1.9": filelist, "9.0.9": universal, "10.2.5": builder };
+const consumers = { "3.1.5": glob, "5.1.9": filelist, [MINIMATCH_SAFE_VERSION]: builder };
 function minimatchFile(version, format) {
   const manifest = consumers[version].resolve("minimatch/package.json");
   expect(JSON.parse(readFileSync(manifest, "utf8")).version).toBe(version);
-  expect(manifest).toContain("_patch_hash=");
+  if (version === MINIMATCH_SAFE_VERSION) expect(manifest).toContain(`minimatch@${version}`);
+  else expect(manifest).toContain("_patch_hash=");
   return join(dirname(manifest), version.startsWith("3.") || version.startsWith("5.") ? "minimatch.js" : `dist/${format}/index.js`);
 }
 async function load(version, format) {
@@ -29,8 +30,7 @@ async function load(version, format) {
 }
 const entries = [
   ["3.1.5", "commonjs"], ["5.1.9", "commonjs"],
-  ["9.0.9", "commonjs"], ["9.0.9", "esm"],
-  ["10.2.5", "commonjs"], ["10.2.5", "esm"],
+  [MINIMATCH_SAFE_VERSION, "commonjs"], [MINIMATCH_SAFE_VERSION, "esm"],
 ];
 
 describe("patched minimatch and brace expansion compatibility", () => {
@@ -67,12 +67,7 @@ describe("patched minimatch and brace expansion compatibility", () => {
     for (const [file, pattern, options, expected] of cases)
       expect(new Minimatch(pattern, options).match(file), `${version} ${pattern}`).toBe(expected);
     expect(new Minimatch("foo/bar.txt").match("foo", true)).toBe(true);
-    if (version.startsWith("10.")) expect(module.braceExpand("item{1..100}", { braceExpandMax: 16 })).toHaveLength(16);
-    if (version.startsWith("9.") || version.startsWith("10.")) {
-      const optimized = new Minimatch("**/../a/b/**/../c/d", { optimizationLevel: 2 });
-      expect(optimized.match("../a/b/../c/d")).toBe(true);
-      expect(optimized.match("x/a/b/y/c/d")).toBe(true);
-    }
+    if (version === MINIMATCH_SAFE_VERSION) expect(module.braceExpand("item{1..100}", { braceExpandMax: 16 })).toHaveLength(16);
     if (version.startsWith("3.") || version.startsWith("5.")) {
       expect(typeof module).toBe("function");
       const pattern = new Minimatch("**/*.js");
@@ -85,22 +80,24 @@ describe("patched minimatch and brace expansion compatibility", () => {
       expect(new Minimatch(Array(18).fill("**/../a/b").join("/"), { optimizationLevel: 2 }).set).toHaveLength(1);
     }
   });
-  it.each(entries.filter(([version]) => version.startsWith("9.") || version.startsWith("10.")))("bounds optimizer growth on %s %s", (version, format) => {
-    const file = minimatchFile(version, format);
-    const code = `import {createRequire} from 'node:module';
-      const m = process.env.FORMAT === 'esm' ? await import(process.env.MODULE_URL) : createRequire(import.meta.url)(process.env.MODULE_PATH);
-      const mm = new m.Minimatch(Array(18).fill('**/../a/b').join('/'), {optimizationLevel:2, braceExpandMax:64});
-      const large = Array.from({length:1001}, (_, i) => ['x' + i]);
-      if (mm.set.length !== 64 || mm.secondPhasePreProcess(large).length !== 1001) throw new Error('optimizer limits failed');
-      const defaultBudget = new m.Minimatch(Array(11).fill('**/../a/b').join('/'), {optimizationLevel:2});
-      if (defaultBudget.set.length <= 1000 || defaultBudget.set.length > 100000 ||
-          !defaultBudget.match(Array(11).fill('x/a/b').join('/'))) throw new Error('default optimizer budget or matching failed');`;
-    const result = spawnSync(process.execPath, ["--max-old-space-size=128", "--input-type=module", "-e", code], {
-      encoding: "utf8", timeout: 5_000,
-      env: { ...process.env, FORMAT: format, MODULE_PATH: file, MODULE_URL: pathToFileURL(file).href },
-    });
-    expect(result.error, result.stderr).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
+  it.each(entries.filter(([version]) => version === MINIMATCH_SAFE_VERSION))("keeps escaped special characters literal on %s %s", async (version, format) => {
+    const module = await load(version, format);
+    const cases = [
+      ["!secret.txt", "passwd"],
+      ["#notes.md", "notes.md"],
+      [String.raw`x\*{,}`, String.raw`x\notstar{,}`],
+    ];
+    for (const [literal, nonLiteral] of cases) {
+      const options = literal.includes("{") ? { magicalBraces: true } : {};
+      const escaped = module.escape(literal, options);
+      expect(new module.Minimatch(escaped, options).match(literal), `${version} ${literal}`).toBe(true);
+      expect(new module.Minimatch(escaped, options).match(nonLiteral), `${version} ${nonLiteral}`).toBe(false);
+    }
+    const backslashPair = String.fromCharCode(92).repeat(2);
+    const userText = `x${backslashPair}*`;
+    const suffixed = new module.Minimatch(`${module.escape(userText)}.{js,ts}`);
+    expect(suffixed.match(`${userText}.js`)).toBe(true);
+    expect(suffixed.match(`x${backslashPair}anything.js`)).toBe(false);
   });
   it("runs glob 7 brace traversal with the installed legacy minimatch", () => {
     const dir = mkdtempSync(join(tmpdir(), "kestrel-minimatch-glob-")); temporary.push(dir);
