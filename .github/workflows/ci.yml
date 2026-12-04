@@ -131,6 +131,21 @@ jobs:
       - run: corepack pnpm test:editors
       - run: corepack pnpm test:security
 
+  rust-url-policy:
+    name: Rust URL policy (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/external-url-policy/Cargo.toml
+      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/external-url-policy/Cargo.toml
+
   desktop:
     name: Desktop and packaged arm64 smoke
     runs-on: macos-15

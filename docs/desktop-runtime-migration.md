@@ -102,11 +102,12 @@ Kestrel renderer reaches the host through a local-only CEF bridge, and user
 browser tabs run as sibling native `CefBrowserView`s in the same window.
 
 The CEF host now calls a Rust static library for its HTTP/HTTPS external URL
-policy. The URL-policy code is platform-independent, but this change has only
-been compiled for Apple Silicon macOS so far. The app host and its Objective-C++
-window integration remain macOS-only. This is the first Rust component on the
-real host path; it does not replace the host process or establish cross-platform
-desktop support.
+policy. The platform-independent static library cross-compiles for Apple
+Silicon macOS, x86_64 Linux, and x86_64 Windows GNU; CI runs its Rust tests and
+static-library build natively on Linux and Windows. The app host and its
+Objective-C++ window integration remain macOS-only. This is the first Rust
+component on the real host path; it does not replace the host process or
+establish cross-platform desktop support.
 
 Use the native lane directly during development:
 
