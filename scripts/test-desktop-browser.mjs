@@ -751,45 +751,77 @@ async function activeViewScript(source) {
 	}, source);
 }
 
-async function setActiveViewFileInput(selector, files) {
-	return application.evaluate(
-		async ({ BrowserWindow }, { selector: target, files: paths }) => {
-			const window = BrowserWindow.getAllWindows().find(
-				(candidate) => !candidate.webContents.getURL().includes("petOverlay=1"),
-			);
-			const view = window?.contentView.children.find(
-				(child) => "webContents" in child,
-			);
-			if (!view || !("webContents" in view))
-				throw new Error("No active user browser view is attached.");
-			const webContents = view.webContents;
-			const attachedHere = !webContents.debugger.isAttached();
-			if (attachedHere) webContents.debugger.attach("1.3");
-			try {
-				const document = await webContents.debugger.sendCommand("DOM.getDocument", {
-					depth: 0,
-				});
-				const selected = await webContents.debugger.sendCommand(
-					"DOM.querySelector",
-					{ nodeId: document.root.nodeId, selector: target },
-				);
-				if (!selected.nodeId)
-					throw new Error("The native upload fixture was not found.");
-				await webContents.debugger.sendCommand("DOM.setFileInputFiles", {
-					nodeId: selected.nodeId,
-					files: paths,
-				});
-			} finally {
-				if (attachedHere && webContents.debugger.isAttached())
-					webContents.debugger.detach();
-			}
-		},
-		{ selector, files },
+async function setActiveViewFileInput(selector, files, expectedUrl) {
+	const deadline = Date.now() + 30_000;
+	let latestWindows = [];
+	while (Date.now() < deadline) {
+		const result = await application.evaluate(
+			async ({ BrowserWindow }, { selector: target, files: paths, url }) => {
+				const sanitizeUrl = (value) => {
+					try {
+						const parsed = new URL(value);
+						if (parsed.protocol === "http:" || parsed.protocol === "https:")
+							return `${parsed.origin}${parsed.pathname}`;
+						return `${parsed.protocol}//<redacted>`;
+					} catch {
+						return "<unavailable>";
+					}
+				};
+				const windows = BrowserWindow.getAllWindows()
+					.filter((candidate) => !candidate.webContents.getURL().includes("petOverlay=1"))
+					.map((candidate) => ({
+						windowUrl: sanitizeUrl(candidate.webContents.getURL()),
+						views: candidate.contentView.children
+							.filter((child) => "webContents" in child)
+							.map((child) => ({
+								url: sanitizeUrl(child.webContents.getURL()),
+								matches: child.webContents.getURL() === url,
+							})),
+					}));
+				const view = BrowserWindow.getAllWindows()
+					.filter((candidate) => !candidate.webContents.getURL().includes("petOverlay=1"))
+					.flatMap((candidate) => candidate.contentView.children)
+					.find(
+						(child) => "webContents" in child && child.webContents.getURL() === url,
+					);
+				if (!view || !("webContents" in view))
+					return { attached: false, windows };
+				const webContents = view.webContents;
+				const attachedHere = !webContents.debugger.isAttached();
+				if (attachedHere) webContents.debugger.attach("1.3");
+				try {
+					const document = await webContents.debugger.sendCommand("DOM.getDocument", {
+						depth: 0,
+					});
+					const selected = await webContents.debugger.sendCommand(
+						"DOM.querySelector",
+						{ nodeId: document.root.nodeId, selector: target },
+					);
+					if (!selected.nodeId)
+						throw new Error("The native upload fixture was not found.");
+					await webContents.debugger.sendCommand("DOM.setFileInputFiles", {
+						nodeId: selected.nodeId,
+						files: paths,
+					});
+				} finally {
+					if (attachedHere && webContents.debugger.isAttached())
+						webContents.debugger.detach();
+				}
+				return { attached: true, windows };
+			},
+			{ selector, files, url: expectedUrl },
+		);
+		latestWindows = result.windows;
+		if (result.attached) return;
+		await new Promise((resolveWait) => setTimeout(resolveWait, 75));
+	}
+	throw new Error(
+		`The native upload fixture view did not attach at ${expectedUrl}: ${JSON.stringify(latestWindows)}`,
 	);
 }
 
 async function assertHeicUploadConversion() {
-	await setActiveViewFileInput("#image-upload", [heicUploadFixture]);
+	await setActiveViewFileInput("#image-upload", [heicUploadFixture], `${origin}/one`);
 	const deadline = Date.now() + 30_000;
 	let result = "";
 	while (Date.now() < deadline) {
@@ -1683,7 +1715,7 @@ try {
 			value.tabs.some(
 				(tab) =>
 					tab.id === value.activeTabId &&
-					tab.url.startsWith("https://chromewebstore.google.com"),
+					URL.parse(tab.url)?.origin === "https://chromewebstore.google.com",
 			),
 		"Go to store did not open the Chrome Web Store in a new tab",
 	);
@@ -1706,7 +1738,12 @@ try {
 		(value) =>
 			value.activeTabId === storeTab.id &&
 			value.tabs.some(
-				(tab) => tab.id === storeTab.id && tab.url === storeListingUrl,
+				(tab) => {
+					const url = URL.parse(tab.url);
+					return tab.id === storeTab.id &&
+						url?.origin === "https://chromewebstore.google.com" &&
+						url.pathname.split("/").at(-1) === storeExtensionId;
+				},
 			),
 		"Chrome Web Store listing did not load in the managed tab",
 	);
@@ -2526,6 +2563,45 @@ try {
 		`.browser-tab[data-tab-id="${detachableTabId}"]`,
 	);
 	await detachableTab.waitFor();
+	// Native previews intentionally refuse background owners. CDP pointer moves
+	// do not establish macOS application focus, so make the foreground gesture
+	// precondition explicit before asserting that the preview opens.
+	const previewFocus = await application.evaluate(({ app, BrowserWindow }, url) => {
+		const owner = BrowserWindow.getAllWindows().find((candidate) => {
+			try {
+				return !candidate.isDestroyed() &&
+					!candidate.webContents.isDestroyed() &&
+					candidate.webContents.getURL() === url;
+			} catch {
+				return false;
+			}
+		});
+		if (!owner) throw new Error("The tab-preview owner is missing.");
+		const wasFocused = owner.isFocused();
+		app.focus({ steal: true });
+		owner.focus();
+		return { wasFocused, visible: owner.isVisible(), minimized: owner.isMinimized() };
+	}, page.url());
+	const focusDeadline = Date.now() + 5_000;
+	let ownerFocused = false;
+	while (Date.now() < focusDeadline && !ownerFocused) {
+		ownerFocused = await application.evaluate(({ BrowserWindow }, url) =>
+			BrowserWindow.getAllWindows().some((candidate) => {
+				try {
+					return !candidate.isDestroyed() &&
+						!candidate.webContents.isDestroyed() &&
+						candidate.webContents.getURL() === url &&
+						candidate.isFocused();
+				} catch {
+					return false;
+				}
+			}),
+			page.url(),
+		);
+		if (!ownerFocused) await page.waitForTimeout(75);
+	}
+	console.log("Tab-preview foreground precondition:", previewFocus);
+	assert(ownerFocused, "Tab hover preview requires its foreground owner");
 	await detachableTab.hover();
 	// Real gestures often start after the hover preview opens. That native
 	// popup must not intercept the pointer on its way out of the tab rail.
@@ -2533,9 +2609,15 @@ try {
 	let previewVisible = false;
 	while (Date.now() < previewDeadline && !previewVisible) {
 		previewVisible = await application.evaluate(({ BrowserWindow }) =>
-			BrowserWindow.getAllWindows().some((candidate) =>
-				candidate.webContents.getURL().startsWith("data:text/html"),
-			),
+			BrowserWindow.getAllWindows().some((candidate) => {
+				try {
+					return !candidate.isDestroyed() &&
+						!candidate.webContents.isDestroyed() &&
+						candidate.webContents.getURL().startsWith("data:text/html");
+				} catch {
+					return false;
+				}
+			}),
 		);
 		if (!previewVisible) await page.waitForTimeout(75);
 	}
@@ -2606,23 +2688,36 @@ try {
 		["application/x-kestrel-tab"],
 		"Detached tab drag did not advertise a Kestrel tab transfer",
 	);
-	const detachedPlacement = await application.evaluate(
-		({ BrowserWindow, screen }, expectedUrl) => {
+	const readDetachedPlacement = () => application.evaluate(
+		async ({ BrowserWindow, screen }, { expectedUrl, tabId }) => {
 			const cursor = screen.getCursorScreenPoint();
 			const workArea = screen.getDisplayNearestPoint(cursor).workArea;
-			const detached = BrowserWindow.getAllWindows().find((candidate) =>
-				candidate.contentView.children.some(
-					(child) =>
-						"webContents" in child && child.webContents.getURL() === expectedUrl,
-				),
-			);
-			const bounds = detached?.getBounds() ?? null;
+			const matchingWindows = [];
+			for (const candidate of BrowserWindow.getAllWindows()) {
+				try {
+					const state = await candidate.webContents.executeJavaScript(
+						'window.kestrel.request({ type: "browser-get-state" })',
+					);
+					if (
+						state?.ok &&
+						state.browserWindowRole === "detached" &&
+						state.browserState?.tabs?.some(
+							(tab) => tab.id === tabId && tab.url === expectedUrl,
+						)
+					)
+						matchingWindows.push(candidate);
+				} catch {
+					// Ignore utility and transient windows without the Kestrel browser bridge.
+				}
+			}
+			const bounds = matchingWindows.length === 1 ? matchingWindows[0].getBounds() : null;
 			const clamp = (value, minimum, maximum) =>
 				Math.round(Math.max(minimum, Math.min(value, maximum)));
 			return {
 				cursor,
 				bounds,
 				workArea,
+				matchingWindowCount: matchingWindows.length,
 				expectedBounds: bounds
 					? {
 						x: clamp(
@@ -2639,10 +2734,26 @@ try {
 					: null,
 			};
 		},
-		`${origin}/two`,
+		{ expectedUrl: `${origin}/two`, tabId: detachableTabId },
 	);
+	let detachedPlacement = await readDetachedPlacement();
+	const detachedPlacementDeadline = Date.now() + 5_000;
+	while (
+		Date.now() < detachedPlacementDeadline &&
+		(
+			detachedPlacement.matchingWindowCount !== 1 ||
+			!detachedPlacement.bounds ||
+			!detachedPlacement.expectedBounds ||
+			Math.abs(detachedPlacement.bounds.x - detachedPlacement.expectedBounds.x) > 1 ||
+			Math.abs(detachedPlacement.bounds.y - detachedPlacement.expectedBounds.y) > 1
+		)
+	) {
+		await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+		detachedPlacement = await readDetachedPlacement();
+	}
 	assert(
-		detachedPlacement.bounds &&
+		detachedPlacement.matchingWindowCount === 1 &&
+			detachedPlacement.bounds &&
 			detachedPlacement.expectedBounds &&
 			Math.abs(detachedPlacement.bounds.x - detachedPlacement.expectedBounds.x) <= 1 &&
 			Math.abs(detachedPlacement.bounds.y - detachedPlacement.expectedBounds.y) <= 1,

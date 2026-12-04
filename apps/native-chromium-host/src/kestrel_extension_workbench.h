@@ -7,6 +7,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_life_span_handler.h"
+#include "kestrel_cef_lifecycle.h"
 
 // An opt-in compatibility workbench, not the production shell. Chrome owns
 // extension permission prompts, management, toolbar actions and popup windows.
@@ -25,7 +26,7 @@ class ExtensionWorkbenchClient final : public CefClient,
 
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
     browsers_.erase(browser->GetIdentifier());
-    if (browsers_.empty()) CefQuitMessageLoop();
+    if (browsers_.empty()) kestrel_cef_quit_message_loop();
   }
 
   void CloseAll() {
@@ -56,7 +57,7 @@ void StartExtensionWorkbench() {
     std::cerr << "Could not create the native Chrome extension workbench." << std::endl;
     extension_workbench_exit_code = 1;
     extension_workbench_client = nullptr;
-    CefQuitMessageLoop();
+    kestrel_cef_quit_message_loop();
   }
 }
 }  // namespace

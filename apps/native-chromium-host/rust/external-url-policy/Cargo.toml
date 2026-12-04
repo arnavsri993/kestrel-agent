@@ -1,0 +1,11 @@
+[package]
+name = "kestrel-native-external-url-policy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+url = "2.5"
