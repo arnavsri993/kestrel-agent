@@ -141,6 +141,40 @@ design, production signing/notarization, and proof of the remaining desktop
 capabilities. Keep the Electron adapter in place until those replacement
 boundaries have been exercised.
 
+## Cross-platform Rust CEF host evaluation
+
+The current native product candidate is a macOS C++/Objective-C++ host. The
+repository does not yet contain a Cargo workspace. A Rust host is the next
+platform evaluation, not a completed Electron replacement.
+
+Use the maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs)
+as the first candidate. Its upstream target matrix lists Linux, macOS, and
+Windows on both x86_64 and ARM64, and its `156.3.0+156.0.15` release matches
+the CEF 156.0.15 line pinned by the current native host. Keep the existing
+React renderer and Core protocol while evaluating the Rust process/window
+lifecycle and CEF bridge. The custom local-vault CEF hooks and their native
+profile, credential, and extension behavior still need platform-specific
+porting and verification.
+
+Do not base a production cutover on Tauri's CEF runtime yet: its official
+[runtime guide](https://v3.tauri.app/develop/webview-runtime/) identifies the
+documented Tauri 3 line as alpha. Direct CEF bindings also do not remove the
+Chromium runtime or its bundle size. A Rust host alone does not establish lower
+startup time, memory use, or CPU use.
+
+Before promoting the Rust host, require:
+
+- A real Kestrel renderer and same-window browser tabs on Windows, macOS, and
+  Linux, with the existing isolated profile, extension, downloads, automation,
+  credential, and shutdown contracts preserved.
+- Keyboard-complete navigation, visible focus, and accurate accessible names
+  and state across the migrated shell and browser controls.
+- Repeatable cold-start, idle/resident-memory, and CPU measurements comparing
+  the Electron app and Rust/CEF candidate on the same machines and profiles.
+- A tested profile/credential transfer and rollback, signed production
+  packages, and canonical-app verification before replacing the installed
+  Electron app.
+
 ## Native extension workbench
 
 Run `corepack pnpm dev:native-extensions` on Apple Silicon macOS to build and
