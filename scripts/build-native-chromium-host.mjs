@@ -88,7 +88,11 @@ export async function buildNativeChromiumHost({ output } = {}) {
 		"build",
 		releaseBuild ? "entitlements.mac.release.plist" : "entitlements.mac.dev.plist",
 	);
-	const runtime = await prepareNativeChromiumRuntime();
+	// The host builder and CEF preparer both accept --output. Give the runtime
+	// its own fixed staging path so the host app destination cannot overwrite it.
+	const runtime = await prepareNativeChromiumRuntime({
+		output: join(temporaryRoot, "native-chromium-runtime"),
+	});
 	const wrapper = await buildNativeChromiumWrapper({ runtime });
 	const renderer = await buildNativeChromiumRenderer();
 	// This is the same Electron-free Node Core runtime packaged in the current
@@ -173,7 +177,11 @@ export async function buildNativeChromiumHost({ output } = {}) {
 			"-framework",
 			"Cocoa",
 			"-framework",
+			"ImageIO",
+			"-framework",
 			"IOSurface",
+			"-framework",
+			"Security",
 			"-Wl,-search_paths_first",
 			"-Wl,-ObjC",
 			"-Wl,-pie",
@@ -185,6 +193,9 @@ export async function buildNativeChromiumHost({ output } = {}) {
 			"-F",
 			paths.frameworks,
 			join(nativeHostRoot, "src", "kestrel_native_host.mm"),
+			join(nativeHostRoot, "src", "kestrel_native_credentials.mm"),
+			join(nativeHostRoot, "src", "kestrel_native_password_vault.mm"),
+			join(nativeHostRoot, "src", "kestrel_durable_browser_library.cc"),
 			join(nativeHostRoot, "src", "kestrel_chromium_app.cc"),
 			"-o",
 			paths.executable,

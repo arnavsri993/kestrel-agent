@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import {
 	cleanupDuplicateKestrelApps,
+	isKestrelBundle,
 	markDirectoryUnindexed,
 	preventSpotlightIndexing,
 	removeStaleInstallStagingDirectories,
@@ -39,6 +40,17 @@ function createBundle(root, name, identifier = "com.kestrel.desktop.dev") {
 const testSuite = process.platform === "darwin" ? describe : describe.skip;
 
 testSuite("kestrel macOS app hygiene", () => {
+	it("recognizes the supported native Chromium bundle identifier", () => {
+		const root = mkdtempSync(join(tmpdir(), "kestrel-hygiene-native-bundle-"));
+		const bundle = createBundle(
+			root,
+			"Kestrel.app",
+			"com.kestrel.native-chromium-host.dev",
+		);
+
+		expect(isKestrelBundle(bundle)).toBe(true);
+	});
+
 	it("finds Agent worktree release bundles under Documents", () => {
 		const root = mkdtempSync(join(tmpdir(), "kestrel-hygiene-worktree-"));
 		const documentsRoot = join(root, "Documents");
