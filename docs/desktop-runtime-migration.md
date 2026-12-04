@@ -156,8 +156,11 @@ boundaries have been exercised.
 ## Cross-platform Rust CEF host evaluation
 
 The current native product candidate is a macOS C++/Objective-C++ host. The
-repository does not yet contain a Cargo workspace. A Rust host is the next
-platform evaluation, not a completed Electron replacement.
+repository now has a locked Rust crate for external URL policy, linked into the
+real macOS host and built/tested separately on Linux and Windows. It does not
+initialize CEF or create windows, and there is still no Rust CEF host or Cargo
+workspace for its lifecycle. A Rust host is the next platform evaluation, not a
+completed Electron replacement.
 
 Use the maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs)
 as the first candidate. Its upstream target matrix lists Linux, macOS, and
