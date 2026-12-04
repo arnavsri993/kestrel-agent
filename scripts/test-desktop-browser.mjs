@@ -1738,7 +1738,12 @@ try {
 		(value) =>
 			value.activeTabId === storeTab.id &&
 			value.tabs.some(
-				(tab) => tab.id === storeTab.id && tab.url === storeListingUrl,
+				(tab) => {
+					const url = URL.parse(tab.url);
+					return tab.id === storeTab.id &&
+						url?.origin === "https://chromewebstore.google.com" &&
+						url.pathname.split("/").at(-1) === storeExtensionId;
+				},
 			),
 		"Chrome Web Store listing did not load in the managed tab",
 	);
