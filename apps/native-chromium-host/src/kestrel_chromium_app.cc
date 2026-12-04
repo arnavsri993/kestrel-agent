@@ -1,4 +1,5 @@
 #include "kestrel_chromium_app.h"
+#include "kestrel_native_chromium_startup_policy.h"
 
 #include <fstream>
 #include <iostream>
@@ -195,15 +196,23 @@ KestrelChromiumApp::KestrelChromiumApp(
 void KestrelChromiumApp::OnBeforeCommandLineProcessing(
     const CefString& process_type,
     CefRefPtr<CefCommandLine> command_line) {
+  const uint32_t startup_policy = kestrel_native_chromium_startup_policy(
+      process_type.empty(), extension_workbench_, user_extensions_enabled_,
+      live_extensions_enabled_,
+      command_line->HasSwitch("kestrel-live-extensions"),
+      !desktop_ui_path_.empty());
+  if (startup_policy == 0) return;
+
   // Chromium propagates browser-process switches to its helpers; limiting
   // Keychain policy selection to the browser process follows CEF's safety
   // guidance for child process command lines.
-  if (process_type.empty()) {
+  {
     // Nonofficial Chromium builds include developer testing trials. Use the
     // shipped feature defaults, as Chromium recommends for other browsers;
     // testing trials can request helper bundle types Kestrel does not ship.
-    command_line->AppendSwitch("disable-field-trial-config");
-    if (live_extensions_enabled_)
+    if (startup_policy & kAppendDisableFieldTrialConfig)
+      command_line->AppendSwitch("disable-field-trial-config");
+    if (startup_policy & kAppendLiveExtensionsSwitch)
       command_line->AppendSwitch("kestrel-live-extensions");
     if (!desktop_ui_path_.empty()) {
 #if defined(KESTREL_NATIVE_BROWSER_FRAME) && KESTREL_NATIVE_BROWSER_FRAME
@@ -241,18 +250,19 @@ void KestrelChromiumApp::OnBeforeCommandLineProcessing(
     // Kestrel starts local-first. The Chromium embed must not create a
     // background account, telemetry, component-updater, or reliability
     // network channel before a person explicitly chooses a provider route.
-    if (desktop_ui_path_.empty()) {
+    if (startup_policy & kAppendDisableBackgroundNetworking)
       command_line->AppendSwitch("disable-background-networking");
+    if (startup_policy & kAppendDisableComponentUpdate)
       command_line->AppendSwitch("disable-component-update");
+    if (startup_policy & kAppendDisableComponentExtensionsWithBackgroundPages)
       command_line->AppendSwitch("disable-component-extensions-with-background-pages");
-    }
     // Extensions stay disabled unless the isolated Chrome-style workbench or
     // the opt-in user-browser extension lane is active. The privileged shell
     // still runs on a separate request context when user extensions are on.
-    if (!extension_workbench_ && !user_extensions_enabled_)
+    if (startup_policy & kAppendDisableExtensions)
       command_line->AppendSwitch("disable-extensions");
     if (user_extensions_enabled_) {
-      if (command_line->HasSwitch("kestrel-live-extensions"))
+      if (startup_policy & kAppendRemoteDebuggingPipe)
         command_line->AppendSwitch("remote-debugging-pipe");
       // BrowserExtensionManager persists verified unpack paths through the
       // ChromiumExtensionRuntime file port. Apply them with Chromium's startup
@@ -260,10 +270,9 @@ void KestrelChromiumApp::OnBeforeCommandLineProcessing(
       // The host accepts --kestrel-cache-path <path>. Chromium only reads
       // --switch=value through GetSwitchValue, so use the already validated
       // profile root instead of reparsing that separate argument here.
-      const std::vector<std::string> persisted =
-          command_line->HasSwitch("kestrel-live-extensions")
-              ? std::vector<std::string>{}
-              : persisted_user_extension_paths(isolated_profile_root_);
+      const std::vector<std::string> persisted = startup_policy & kLoadPersistedUserExtensions
+          ? persisted_user_extension_paths(isolated_profile_root_)
+          : std::vector<std::string>{};
       if (!persisted.empty()) {
         std::string joined = command_line->GetSwitchValue("load-extension").ToString();
         for (const auto& path : persisted) {
@@ -277,12 +286,18 @@ void KestrelChromiumApp::OnBeforeCommandLineProcessing(
                   << persisted.size() << std::endl;
       }
     }
-    command_line->AppendSwitch("disable-default-apps");
-    command_line->AppendSwitch("disable-domain-reliability");
-    command_line->AppendSwitch("disable-sync");
-    command_line->AppendSwitch("metrics-recording-only");
-    command_line->AppendSwitch("no-default-browser-check");
-    command_line->AppendSwitch("no-first-run");
+    if (startup_policy & kAppendDisableDefaultApps)
+      command_line->AppendSwitch("disable-default-apps");
+    if (startup_policy & kAppendDisableDomainReliability)
+      command_line->AppendSwitch("disable-domain-reliability");
+    if (startup_policy & kAppendDisableSync)
+      command_line->AppendSwitch("disable-sync");
+    if (startup_policy & kAppendMetricsRecordingOnly)
+      command_line->AppendSwitch("metrics-recording-only");
+    if (startup_policy & kAppendNoDefaultBrowserCheck)
+      command_line->AppendSwitch("no-default-browser-check");
+    if (startup_policy & kAppendNoFirstRun)
+      command_line->AppendSwitch("no-first-run");
   }
 }
 
