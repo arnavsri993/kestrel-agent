@@ -101,6 +101,13 @@ Core sidecar. It is not a Playwright shell or a second renderer: the full
 Kestrel renderer reaches the host through a local-only CEF bridge, and user
 browser tabs run as sibling native `CefBrowserView`s in the same window.
 
+The CEF host now calls a Rust static library for its HTTP/HTTPS external URL
+policy. The URL-policy code is platform-independent, but this change has only
+been compiled for Apple Silicon macOS so far. The app host and its Objective-C++
+window integration remain macOS-only. This is the first Rust component on the
+real host path; it does not replace the host process or establish cross-platform
+desktop support.
+
 Use the native lane directly during development:
 
 ```sh
@@ -109,6 +116,10 @@ corepack pnpm dev:native-chromium-host
 corepack pnpm test:native-chromium-host
 corepack pnpm test:native-chromium-core-relay
 ```
+
+Building the native host also requires the stable Rust toolchain and Cargo for
+the external URL policy static library. CI installs this toolchain before its
+macOS native-host checks.
 
 The foreground launcher builds the app into `.tmp`. By default it gives it one
 newly-created temporary profile, starts an ephemeral Core, and removes only

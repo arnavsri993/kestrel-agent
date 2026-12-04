@@ -6,7 +6,7 @@
 int main() { @autoreleasepool {
   assert(IsAllowedKestrelExternalURL([NSURL URLWithString:@"https://example.com/path?q=1"]));
   assert(IsAllowedKestrelExternalURL([NSURL URLWithString:@"http://example.com/"]));
-  for (NSString* value in @[@"file:///tmp/a", @"chrome://settings/", @"https://user:pass@example.com/", @"https://user@example.com/", @"https:///missing"]) assert(!IsAllowedKestrelExternalURL([NSURL URLWithString:value]));
+  for (NSString* value in @[@"file:///tmp/a", @"chrome://settings/", @"https://user:pass@example.com/", @"https://user@example.com/", @"https://@example.com/", @"https:///missing", @"https:example.com"]) assert(!IsAllowedKestrelExternalURL([NSURL URLWithString:value]));
   NSString* longURL = [@"https://example.com/" stringByPaddingToLength:8200 withString:@"a" startingAtIndex:0];
   assert(!IsAllowedKestrelExternalURL([NSURL URLWithString:longURL]));
   std::vector<std::string> sent;

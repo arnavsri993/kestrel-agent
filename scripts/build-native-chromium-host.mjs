@@ -258,6 +258,20 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		];
 		const vaultCrypto = compileNativeLocalVaultCrypto(join(staging, "local-vault-crypto.o"));
 		const vaultLinkFlags = nativeLocalVaultLinkFlags();
+		const rustTargetDir = join(temporaryRoot, "native-external-url-policy-target");
+		run(process.env.CARGO ?? "cargo", [
+			"build",
+			"--locked",
+			"--release",
+			"--target",
+			"aarch64-apple-darwin",
+			"--manifest-path",
+			join(nativeHostRoot, "rust", "external-url-policy", "Cargo.toml"),
+			"--target-dir",
+			rustTargetDir,
+		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
+		const rustUrlPolicy = join(rustTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_external_url_policy.a");
+		if (!existsSync(rustUrlPolicy)) throw new Error("The Rust external URL policy static library was not produced.");
 		await buildNativeVaultTools({ macos: join(paths.app, "Contents/MacOS"), cryptoObject: vaultCrypto, identity: signingIdentity });
 		run(compiler, [
 			...compileFlags,
@@ -279,6 +293,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(nativeHostRoot, "src", "kestrel_browser_local_vault.mm"),
 			join(nativeHostRoot, "src", "kestrel_local_vault_crypto_process.mm"),
 			vaultCrypto,
+			rustUrlPolicy,
 			join(nativeHostRoot, "src", "kestrel_native_core_key_dispatch.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_profile_transfer.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_prepared_profiles.mm"),

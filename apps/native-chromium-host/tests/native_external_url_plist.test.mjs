@@ -17,7 +17,11 @@ test("native URL validation and the bounded queue preserve readiness and never r
   const root = await mkdtemp(join(tmpdir(), "kestrel-url-queue-test-"));
   try {
     const binary = join(root, "queue-test");
-    execFileSync("/usr/bin/xcrun", ["clang++", "-std=c++17", "-fobjc-arc", "-framework", "Foundation", fileURLToPath(new URL("native_external_url_test.mm", import.meta.url)), "-o", binary], { timeout: 30_000, stdio: "pipe" });
+    const crate = fileURLToPath(new URL("../rust/external-url-policy/Cargo.toml", import.meta.url));
+    const target = join(root, "rust-target");
+    execFileSync(process.env.CARGO ?? "cargo", ["build", "--locked", "--release", "--manifest-path", crate, "--target-dir", target], { timeout: 120_000, stdio: "pipe" });
+    const rustLibrary = join(target, "release", "libkestrel_native_external_url_policy.a");
+    execFileSync("/usr/bin/xcrun", ["clang++", "-std=c++17", "-fobjc-arc", "-framework", "Foundation", fileURLToPath(new URL("native_external_url_test.mm", import.meta.url)), rustLibrary, "-o", binary], { timeout: 60_000, stdio: "pipe" });
     execFileSync(binary, [], { timeout: 5_000, stdio: "pipe" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
