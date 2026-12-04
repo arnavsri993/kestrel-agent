@@ -140,7 +140,11 @@ try {
 	assert(shellPage, `Privileged shell page missing: ${output}`);
 	assert(userPage, `User browser probe page missing: ${output}`);
 
-	assert.equal(await shellPage.evaluate(() => typeof window.kestrel), "object");
+	assert.equal(
+		await shellPage.evaluate(() => typeof window.__kestrelHostTransport),
+		"object",
+		"Privileged static shell must receive its native host transport",
+	);
 	assert.equal(
 		await shellPage.evaluate(() => document.documentElement.dataset.kestrelExtensionProbe || ""),
 		"",

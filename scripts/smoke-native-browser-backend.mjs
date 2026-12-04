@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -24,13 +24,14 @@ const server = createServer((request, response) => {
 		response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 		response.end(`<!doctype html>
 <title>Kestrel native browser backend</title>
-<form>
+<form id="smoke-login" hidden>
 <label>Username <input id="smoke-user" name="username" type="text" autocomplete="username"></label>
 <label>Password <input id="smoke-pass" name="password" type="password" autocomplete="current-password"></label>
 </form>
 <button id="smoke-act" type="button">Act</button>
 <script>
 document.getElementById("smoke-act").addEventListener("click", () => {
+  document.getElementById("smoke-login").hidden = false;
   fetch("/native-browser-backend-act-ok").catch(() => {});
 });
 </script>`);
@@ -52,6 +53,33 @@ await new Promise((resolvePromise, rejectPromise) => {
 const address = server.address();
 assert(address && typeof address !== "string");
 const pageUrl = `http://127.0.0.1:${address.port}/native-browser-backend-smoke`;
+
+function waitForChildExit(child, timeoutMs) {
+	if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+	return new Promise((resolvePromise) => {
+		const timeout = setTimeout(() => {
+			child.removeListener("exit", onExit);
+			resolvePromise(false);
+		}, timeoutMs);
+		function onExit() {
+			clearTimeout(timeout);
+			resolvePromise(true);
+		}
+		child.once("exit", onExit);
+	});
+}
+
+async function waitForProfileProcessesToExit(timeoutMs) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const processes = execFileSync("/bin/ps", ["-axo", "command="], {
+			encoding: "utf8",
+		}).split("\n");
+		if (!processes.some((command) => command.includes(profile))) return true;
+		await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
+	}
+	return false;
+}
 
 let output = "";
 const child = spawn(
@@ -77,6 +105,7 @@ child.stderr.on("data", (chunk) => {
 	output += chunk;
 });
 
+let smokeError;
 try {
 	await new Promise((resolvePromise, rejectPromise) => {
 		const timeout = setTimeout(
@@ -158,10 +187,41 @@ try {
 		"visible-act through the Core relay must click the inspected button.",
 	);
 	console.log(
-		"Native Chromium browser backend: Core relay visible-create→snapshot→act→screenshot→context→autofill→tabs on CEF.",
+		"Native Chromium browser backend: Core relay visible-create→snapshot→screenshot→act→context→autofill→tabs on CEF.",
 	);
-} finally {
-	if (child.exitCode === null) child.kill("SIGTERM");
-	await new Promise((resolvePromise) => server.close(resolvePromise));
-	await rm(profile, { recursive: true, force: true });
+} catch (error) {
+	smokeError = error;
 }
+
+let shutdownError;
+try {
+	if (child.exitCode === null && child.signalCode === null) {
+		child.kill("SIGTERM");
+		if (!(await waitForChildExit(child, 5_000))) {
+			child.kill("SIGKILL");
+			if (!(await waitForChildExit(child, 5_000))) {
+				throw new Error(
+					"Native browser backend host did not stop; preserving its generated profile.",
+				);
+			}
+		}
+	}
+	await new Promise((resolvePromise) => server.close(resolvePromise));
+	if (!(await waitForProfileProcessesToExit(5_000))) {
+		throw new Error(
+			"Native browser backend helpers still reference the generated profile; preserving it.",
+		);
+	}
+	await rm(profile, { recursive: true, force: true });
+} catch (error) {
+	shutdownError = error;
+}
+
+if (smokeError && shutdownError) {
+	throw new AggregateError(
+		[smokeError, shutdownError],
+		"Native browser backend smoke and teardown both failed.",
+	);
+}
+if (smokeError) throw smokeError;
+if (shutdownError) throw shutdownError;

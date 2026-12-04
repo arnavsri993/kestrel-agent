@@ -148,8 +148,8 @@ async function startNativeHost(args, requiredMarkers, label) {
 function assertHostSecurity(output, label) {
 	assert.match(
 		output,
-		/KESTREL_NATIVE_CHROMIUM_HOST_READY pid=\d+ credential_storage=disabled background_networking=disabled/,
-		`${label} must avoid Keychain and background networking: ${output}`,
+		/KESTREL_NATIVE_CHROMIUM_HOST_READY pid=\d+ credential_storage=profile-sealed chromium_keychain=mock background_networking=disabled/,
+		`${label} must keep test credentials profile-sealed, avoid real Keychain, and disable background networking: ${output}`,
 	);
 	assert.doesNotMatch(
 		output,
@@ -195,8 +195,8 @@ function assertSandboxedWorkers(child, label) {
 function assertFullRendererSetupStatus(output) {
 	assert.match(
 		output,
-		/KESTREL_NATIVE_CHROMIUM_CREDENTIAL_STATUS_EMPTY/,
-		`The native full renderer must receive an empty credential status without Keychain: ${output}`,
+		/KESTREL_NATIVE_CHROMIUM_CREDENTIAL_LIST_OK mode=profile-sealed/,
+		`The native full renderer must receive profile-sealed credential status without real Keychain: ${output}`,
 	);
 	assert.match(
 		output,

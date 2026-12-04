@@ -100,7 +100,9 @@ function stageBundle() {
 
 function install() {
   validateSource(source);
-  preventSpotlightIndexing(repositoryRoot);
+  if (process.env.KESTREL_SKIP_SPOTLIGHT_INDEXING !== "1") {
+    preventSpotlightIndexing(repositoryRoot);
+  }
   mkdirSync(installRoot, { recursive: true });
   if (existsSync(destination) && !isKestrelBundle(destination)) {
     throw new Error(`Refusing to replace a non-Kestrel app at ${destination}`);

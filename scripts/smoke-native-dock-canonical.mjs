@@ -30,6 +30,12 @@ try {
 			env: {
 				...process.env,
 				KESTREL_MACOS_INSTALL_ROOT: installRoot,
+				KESTREL_MACOS_SEARCH_ROOTS: installRoot,
+				KESTREL_MACOS_TRASH_ROOT: join(installRoot, ".Trash"),
+				KESTREL_DOCUMENTS_ROOT: join(installRoot, "Documents"),
+				KESTREL_SKIP_SPOTLIGHT: "1",
+				KESTREL_SKIP_SPOTLIGHT_INDEXING: "1",
+				KESTREL_SKIP_LSREGISTER: "1",
 				KESTREL_INSTALL_NATIVE_CANONICAL: "1",
 			},
 		},

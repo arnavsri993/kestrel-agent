@@ -24,6 +24,13 @@ const work = mkdtempSync(join(tmpdir(), "kestrel-electron-native-cli-"));
 const source = join(work, "electron-profile");
 const target = join(work, "native-profile");
 const planPath = join(work, "transfer-plan.json");
+const cliEnvironment = {
+	...process.env,
+	// The CLI initializes protected state before running migration commands.
+	// Keep that state inside this disposable fixture instead of reading the
+	// developer's default Kestrel profile.
+	KESTREL_DATA_DIR: join(work, "cli-data"),
+};
 const bookmarkId = `bookmark-${randomUUID()}`;
 
 try {
@@ -76,7 +83,7 @@ try {
 			"--target",
 			target,
 		],
-		{ cwd: root, encoding: "utf8", env: process.env },
+		{ cwd: root, encoding: "utf8", env: cliEnvironment },
 	);
 	assert.equal(plan.status, 0, plan.stderr || plan.stdout);
 	writeFileSync(planPath, plan.stdout);
@@ -112,7 +119,7 @@ try {
 			"--overwrite",
 			"no",
 		],
-		{ cwd: root, encoding: "utf8", env: process.env },
+		{ cwd: root, encoding: "utf8", env: cliEnvironment },
 	);
 	assert.equal(apply.status, 0, apply.stderr || apply.stdout);
 	const applied = JSON.parse(apply.stdout);

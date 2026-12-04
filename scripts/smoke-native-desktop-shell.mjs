@@ -139,7 +139,8 @@ try {
 
 	assert.match(
 		output,
-		/KESTREL_NATIVE_CHROMIUM_HOST_READY pid=\d+ credential_storage=disabled background_networking=disabled/,
+		/KESTREL_NATIVE_CHROMIUM_HOST_READY pid=\d+ credential_storage=profile-sealed chromium_keychain=mock background_networking=disabled/,
+		`Native desktop shell smoke must use profile-sealed credentials, a mock keychain, and disabled background networking: ${output}`,
 	);
 	assert.doesNotMatch(output, /\belectron\b/i);
 

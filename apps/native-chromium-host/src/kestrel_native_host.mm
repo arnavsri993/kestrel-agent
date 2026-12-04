@@ -457,6 +457,75 @@ bool is_about_blank_url(const std::string& url) {
   return url == "about:blank" || url.rfind("about:blank?", 0) == 0;
 }
 
+struct KestrelAppPageDestination {
+  std::string url;
+  std::string title;
+};
+
+std::string kestrel_app_page_title(const std::string& host) {
+  if (host == "settings") return "Settings";
+  if (host == "history") return "History";
+  if (host == "bookmarks") return "Bookmarks";
+  if (host == "downloads") return "Downloads";
+  if (host == "commands") return "Command Center";
+  if (host == "writing") return "Writing Studio";
+  if (host == "agent") return "Agent";
+  if (host == "projects") return "Projects";
+  if (host == "readiness") return "Readiness";
+  if (host == "approvals") return "Approvals";
+  if (host == "memory") return "Memory";
+  if (host == "connections") return "Connections";
+  if (host == "research") return "Research";
+  if (host == "artifacts") return "Artifacts";
+  if (host == "work") return "Work";
+  if (host == "events") return "Opportunities";
+  if (host == "activity") return "Activity";
+  if (host == "extensions") return "Extensions";
+  return {};
+}
+
+std::optional<KestrelAppPageDestination> safe_kestrel_app_page_destination(
+    const std::string& candidate) {
+  if (candidate.empty() || candidate.size() > 8 * 1024 ||
+      has_control_character(candidate)) {
+    return std::nullopt;
+  }
+  CefURLParts parts;
+  if (!CefParseURL(candidate, parts) ||
+      CefString(&parts.scheme) != "kestrel" ||
+      !CefString(&parts.username).empty() ||
+      !CefString(&parts.password).empty() ||
+      !CefString(&parts.port).empty() ||
+      !CefString(&parts.fragment).empty()) {
+    return std::nullopt;
+  }
+  const std::string host = CefString(&parts.host).ToString();
+  const std::string path = CefString(&parts.path).ToString();
+  if ((path != "" && path != "/") || kestrel_app_page_title(host).empty()) {
+    return std::nullopt;
+  }
+
+  const std::string query = CefString(&parts.query).ToString();
+  if (!query.empty()) {
+    if ((host != "memory" && host != "connections") ||
+        !query.starts_with("scope=session-")) {
+      return std::nullopt;
+    }
+    const std::string session_id = query.substr(6);
+    if (session_id.size() < 9 || session_id.size() > 168 ||
+        !session_id.starts_with("session-")) {
+      return std::nullopt;
+    }
+    for (const unsigned char character : session_id.substr(8)) {
+      if (!std::isalnum(character) && character != '-') return std::nullopt;
+    }
+  }
+
+  return KestrelAppPageDestination{
+      "kestrel://" + host + (query.empty() ? "" : "?" + query),
+      kestrel_app_page_title(host)};
+}
+
 std::optional<std::string> normalize_user_browser_input(std::string input) {
   input = trim_ascii(std::move(input));
   if (input.empty()) return std::nullopt;
@@ -469,7 +538,12 @@ std::optional<std::string> normalize_user_browser_input(std::string input) {
   const bool has_explicit_scheme =
       colon != std::string::npos &&
       (separator == std::string::npos || colon < separator);
-  if (has_explicit_scheme) return safe_user_browser_url(input);
+  if (has_explicit_scheme) {
+    if (const auto app_page = safe_kestrel_app_page_destination(input)) {
+      return app_page->url;
+    }
+    return safe_user_browser_url(input);
+  }
 
   const bool has_whitespace = std::any_of(
       input.begin(), input.end(), [](unsigned char character) {
@@ -2802,7 +2876,8 @@ class KestrelClient : public CefClient,
       tab.view->SetBounds(user_browser_bounds_);
       tab.view->SetVisible(!tab.closing && user_browser_view_visible_ &&
                            tab.id == user_browser_active_tab_id_ &&
-                           !tab.url.empty());
+                           !tab.url.empty() &&
+                           !safe_kestrel_app_page_destination(tab.url));
     }
   }
 
@@ -2975,6 +3050,12 @@ class KestrelClient : public CefClient,
   bool EnsureLiveUserBrowser(NativeUserBrowserTab& tab,
                              std::string* error) {
     if (tab.url.empty()) return true;
+    if (safe_kestrel_app_page_destination(tab.url)) {
+      tab.loading = false;
+      tab.can_go_back = false;
+      tab.can_go_forward = false;
+      return true;
+    }
     if (!EnsureUserBrowserContext(error)) return false;
     // CefRequestContext::CreateContext returns before the profile has finished
     // initializing. The tab remains in the in-memory browser state and is
@@ -3093,13 +3174,20 @@ class KestrelClient : public CefClient,
       if (error) *error = "Enter an HTTP(S) address or search.";
       return false;
     }
+    const auto app_page = safe_kestrel_app_page_destination(*url);
     tab.url = *url;
-    tab.title = "Loading…";
-    tab.loading = true;
+    tab.title = app_page ? app_page->title : "Loading…";
+    tab.loading = !app_page;
     tab.discarded = false;
     tab.crashed = false;
     tab.error.clear();
     tab.last_active_at = iso8601_now();
+    if (app_page) {
+      tab.can_go_back = false;
+      tab.can_go_forward = false;
+      SyncUserBrowserViewVisibility();
+      return true;
+    }
     return EnsureLiveUserBrowser(tab, error);
   }
 
@@ -3117,8 +3205,9 @@ class KestrelClient : public CefClient,
     }
     NativeUserBrowserTab& tab = CreateBlankUserBrowserTab(active);
     tab.url = *url;
-    tab.title = "Loading…";
-    tab.loading = true;
+    const auto app_page = safe_kestrel_app_page_destination(*url);
+    tab.title = app_page ? app_page->title : "Loading…";
+    tab.loading = !app_page;
     if (!EnsureLiveUserBrowser(tab, error)) {
       const std::string failed_id = tab.id;
       user_browser_tabs_.erase(std::remove_if(user_browser_tabs_.begin(),
@@ -3752,6 +3841,11 @@ class KestrelClient : public CefClient,
       }
       NativeUserBrowserTab* tab =
           FindUserBrowserTab(request->GetString("tabId").ToString());
+      if (tab && type == "browser-reload" &&
+          safe_kestrel_app_page_destination(tab->url)) {
+        RespondWithBrowserState(callback);
+        return true;
+      }
       CefRefPtr<CefBrowser> browser = tab && tab->view ? tab->view->GetBrowser()
                                                         : nullptr;
       if (!browser || !browser->IsValid()) {

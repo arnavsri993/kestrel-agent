@@ -71,7 +71,7 @@ export function isKestrelBundle(bundlePath) {
 	const name = plistValue(bundlePath, "CFBundleName");
 	const displayName = plistValue(bundlePath, "CFBundleDisplayName");
 	const isKestrelIdentifier =
-		identifier === kestrelBundleIdentifier ||
+		supportedBundleIdentifiers.has(identifier) ||
 		identifier.startsWith(`${kestrelBundleIdentifier}.`);
 	const isKestrelName = [name, displayName].some(
 		(value) =>

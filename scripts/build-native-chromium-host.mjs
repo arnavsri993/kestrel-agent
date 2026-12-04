@@ -88,7 +88,11 @@ export async function buildNativeChromiumHost({ output } = {}) {
 		"build",
 		releaseBuild ? "entitlements.mac.release.plist" : "entitlements.mac.dev.plist",
 	);
-	const runtime = await prepareNativeChromiumRuntime();
+	// The host builder and CEF preparer both accept --output. Give the runtime
+	// its own fixed staging path so the host app destination cannot overwrite it.
+	const runtime = await prepareNativeChromiumRuntime({
+		output: join(temporaryRoot, "native-chromium-runtime"),
+	});
 	const wrapper = await buildNativeChromiumWrapper({ runtime });
 	const renderer = await buildNativeChromiumRenderer();
 	// This is the same Electron-free Node Core runtime packaged in the current

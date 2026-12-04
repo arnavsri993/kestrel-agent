@@ -61,6 +61,8 @@ const pendingBrowserBackend = new Map();
 let smokeIsolatedSessionId;
 /** @type {string | undefined} */
 let smokeVisibleTabId;
+/** @type {string | undefined} */
+let smokeVisibleActTarget;
 
 function write(message) {
 	process.stdout.write(JSON.stringify(message) + "\n");
@@ -311,13 +313,10 @@ lines.on("line", (line) => {
 				});
 				return;
 			}
+			smokeVisibleActTarget = button.ref;
 			forwardBrowserBackendRequest(
-				"smoke-browser-backend-act",
-				{
-					operation: "visible-act",
-					tabId: smokeVisibleTabId,
-					action: { type: "click", target: button.ref },
-				},
+				"smoke-browser-backend-screenshot",
+				{ operation: "visible-screenshot", tabId: smokeVisibleTabId },
 				"smoke",
 			);
 			return;
@@ -337,8 +336,8 @@ lines.on("line", (line) => {
 				return;
 			}
 			forwardBrowserBackendRequest(
-				"smoke-browser-backend-screenshot",
-				{ operation: "visible-screenshot", tabId: smokeVisibleTabId },
+				"smoke-browser-backend-context",
+				{ operation: "visible-context", tabId: smokeVisibleTabId },
 				"smoke",
 			);
 			return;
@@ -371,8 +370,12 @@ lines.on("line", (line) => {
 				return;
 			}
 			forwardBrowserBackendRequest(
-				"smoke-browser-backend-context",
-				{ operation: "visible-context", tabId: smokeVisibleTabId },
+				"smoke-browser-backend-act",
+				{
+					operation: "visible-act",
+					tabId: smokeVisibleTabId,
+					action: { type: "click", target: smokeVisibleActTarget },
+				},
 				"smoke",
 			);
 			return;
