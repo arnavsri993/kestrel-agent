@@ -150,11 +150,25 @@ platform evaluation, not a completed Electron replacement.
 Use the maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs)
 as the first candidate. Its upstream target matrix lists Linux, macOS, and
 Windows on both x86_64 and ARM64, and its `156.3.0+156.0.15` release matches
-the CEF 156.0.15 line pinned by the current native host. Keep the existing
-React renderer and Core protocol while evaluating the Rust process/window
-lifecycle and CEF bridge. The custom local-vault CEF hooks and their native
-profile, credential, and extension behavior still need platform-specific
-porting and verification.
+the CEF 156.0.15 line pinned by the current native host. An isolated build of
+the upstream `cefsimple` example completed on Apple Silicon against the
+matching standard CEF package. This verifies the bindings and build toolchain
+only: the repository still has no Rust Kestrel host, and no Kestrel renderer,
+bridge, profile, or feature path was exercised. The existing native runtime
+cache is trimmed; Rust CEF builds require the standard package with its CMake
+sources.
+
+An upstream [macOS ARM64 login crash report](https://github.com/tauri-apps/cef-rs/issues/456)
+describes a browser-process crash after submitting Google credentials with
+CEF 150/151. The report does not establish whether CEF/Chromium or its host
+integration caused the crash, and it does not show whether the pinned CEF 156
+line is affected. Treat provider sign-in and credential use as explicit
+end-to-end gates for every supported platform.
+
+Keep the existing React renderer and Core protocol while evaluating the Rust
+process/window lifecycle and CEF bridge. The custom local-vault CEF hooks and
+their native profile, credential, and extension behavior still need
+platform-specific porting and verification.
 
 Do not base a production cutover on Tauri's CEF runtime yet: its official
 [runtime guide](https://v3.tauri.app/develop/webview-runtime/) identifies the

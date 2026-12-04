@@ -2663,23 +2663,36 @@ try {
 		["application/x-kestrel-tab"],
 		"Detached tab drag did not advertise a Kestrel tab transfer",
 	);
-	const detachedPlacement = await application.evaluate(
-		({ BrowserWindow, screen }, expectedUrl) => {
+	const readDetachedPlacement = () => application.evaluate(
+		async ({ BrowserWindow, screen }, { expectedUrl, tabId }) => {
 			const cursor = screen.getCursorScreenPoint();
 			const workArea = screen.getDisplayNearestPoint(cursor).workArea;
-			const detached = BrowserWindow.getAllWindows().find((candidate) =>
-				candidate.contentView.children.some(
-					(child) =>
-						"webContents" in child && child.webContents.getURL() === expectedUrl,
-				),
-			);
-			const bounds = detached?.getBounds() ?? null;
+			const matchingWindows = [];
+			for (const candidate of BrowserWindow.getAllWindows()) {
+				try {
+					const state = await candidate.webContents.executeJavaScript(
+						'window.kestrel.request({ type: "browser-get-state" })',
+					);
+					if (
+						state?.ok &&
+						state.browserWindowRole === "detached" &&
+						state.browserState?.tabs?.some(
+							(tab) => tab.id === tabId && tab.url === expectedUrl,
+						)
+					)
+						matchingWindows.push(candidate);
+				} catch {
+					// Ignore utility and transient windows without the Kestrel browser bridge.
+				}
+			}
+			const bounds = matchingWindows.length === 1 ? matchingWindows[0].getBounds() : null;
 			const clamp = (value, minimum, maximum) =>
 				Math.round(Math.max(minimum, Math.min(value, maximum)));
 			return {
 				cursor,
 				bounds,
 				workArea,
+				matchingWindowCount: matchingWindows.length,
 				expectedBounds: bounds
 					? {
 						x: clamp(
@@ -2696,10 +2709,26 @@ try {
 					: null,
 			};
 		},
-		`${origin}/two`,
+		{ expectedUrl: `${origin}/two`, tabId: detachableTabId },
 	);
+	let detachedPlacement = await readDetachedPlacement();
+	const detachedPlacementDeadline = Date.now() + 5_000;
+	while (
+		Date.now() < detachedPlacementDeadline &&
+		(
+			detachedPlacement.matchingWindowCount !== 1 ||
+			!detachedPlacement.bounds ||
+			!detachedPlacement.expectedBounds ||
+			Math.abs(detachedPlacement.bounds.x - detachedPlacement.expectedBounds.x) > 1 ||
+			Math.abs(detachedPlacement.bounds.y - detachedPlacement.expectedBounds.y) > 1
+		)
+	) {
+		await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+		detachedPlacement = await readDetachedPlacement();
+	}
 	assert(
-		detachedPlacement.bounds &&
+		detachedPlacement.matchingWindowCount === 1 &&
+			detachedPlacement.bounds &&
 			detachedPlacement.expectedBounds &&
 			Math.abs(detachedPlacement.bounds.x - detachedPlacement.expectedBounds.x) <= 1 &&
 			Math.abs(detachedPlacement.bounds.y - detachedPlacement.expectedBounds.y) <= 1,
