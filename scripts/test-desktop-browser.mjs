@@ -2567,7 +2567,15 @@ try {
 	// do not establish macOS application focus, so make the foreground gesture
 	// precondition explicit before asserting that the preview opens.
 	const previewFocus = await application.evaluate(({ app, BrowserWindow }, url) => {
-		const owner = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL() === url);
+		const owner = BrowserWindow.getAllWindows().find((candidate) => {
+			try {
+				return !candidate.isDestroyed() &&
+					!candidate.webContents.isDestroyed() &&
+					candidate.webContents.getURL() === url;
+			} catch {
+				return false;
+			}
+		});
 		if (!owner) throw new Error("The tab-preview owner is missing.");
 		const wasFocused = owner.isFocused();
 		app.focus({ steal: true });
@@ -2578,7 +2586,18 @@ try {
 	let ownerFocused = false;
 	while (Date.now() < focusDeadline && !ownerFocused) {
 		ownerFocused = await application.evaluate(({ BrowserWindow }, url) =>
-			BrowserWindow.getAllWindows().some(candidate => candidate.webContents.getURL() === url && candidate.isFocused()), page.url());
+			BrowserWindow.getAllWindows().some((candidate) => {
+				try {
+					return !candidate.isDestroyed() &&
+						!candidate.webContents.isDestroyed() &&
+						candidate.webContents.getURL() === url &&
+						candidate.isFocused();
+				} catch {
+					return false;
+				}
+			}),
+			page.url(),
+		);
 		if (!ownerFocused) await page.waitForTimeout(75);
 	}
 	console.log("Tab-preview foreground precondition:", previewFocus);
@@ -2590,9 +2609,15 @@ try {
 	let previewVisible = false;
 	while (Date.now() < previewDeadline && !previewVisible) {
 		previewVisible = await application.evaluate(({ BrowserWindow }) =>
-			BrowserWindow.getAllWindows().some((candidate) =>
-				candidate.webContents.getURL().startsWith("data:text/html"),
-			),
+			BrowserWindow.getAllWindows().some((candidate) => {
+				try {
+					return !candidate.isDestroyed() &&
+						!candidate.webContents.isDestroyed() &&
+						candidate.webContents.getURL().startsWith("data:text/html");
+				} catch {
+					return false;
+				}
+			}),
 		);
 		if (!previewVisible) await page.waitForTimeout(75);
 	}
