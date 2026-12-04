@@ -1,8 +1,10 @@
 #include "kestrel_chromium_app.h"
 #include "kestrel_native_chromium_startup_policy.h"
+#include "kestrel_cef_lifecycle.h"
 
 #include <fstream>
 #include <iostream>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,7 +13,12 @@
 #include "include/cef_parser.h"
 #include "include/cef_scheme.h"
 #include "include/cef_v8.h"
+#include "include/cef_api_hash.h"
 #include "kestrel_keychain_policy.h"
+
+#define WRAPPING_CEF_SHARED
+#include "libcef_dll/cpptoc/app_cpptoc.h"
+#undef WRAPPING_CEF_SHARED
 
 namespace {
 
@@ -58,6 +65,16 @@ std::vector<std::string> persisted_user_extension_paths(
 }
 
 }  // namespace
+
+extern "C" int kestrel_cef_api_hash_matches(void) {
+  const char* runtime_hash = cef_api_hash(CEF_API_VERSION, 0);
+  return runtime_hash && std::strcmp(runtime_hash, CEF_API_HASH_PLATFORM) == 0;
+}
+
+cef_app_t* KestrelCefAppToCapi(CefApp* application) {
+  if (!application) return nullptr;
+  return CefAppCppToC_Wrap(CefRefPtr<CefApp>(application));
+}
 
 namespace {
 

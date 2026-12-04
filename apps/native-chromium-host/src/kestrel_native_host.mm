@@ -53,6 +53,7 @@
 #include "include/wrapper/cef_message_router.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "kestrel_chromium_app.h"
+#include "kestrel_cef_lifecycle.h"
 #include "kestrel_chromium_desktop.h"
 #include "kestrel_durable_browser_library.h"
 #include "kestrel_extension_workbench.h"
@@ -1895,7 +1896,7 @@ class KestrelClient : public CefClient,
   // The only safe point to discard BrowserView and CefClient references during
   // app termination is after every browser's OnBeforeClose callback and after
   // the CEF message loop has returned. main() invokes this immediately before
-  // releasing the final KestrelClient owner and calling CefShutdown().
+  // releasing the final KestrelClient owner and calling CEF shutdown.
   void FinalizeUserBrowserShutdown() {
     chrome_window_.reset();
     for (NativeUserBrowserTab& tab : user_browser_tabs_) {
@@ -2805,7 +2806,7 @@ class KestrelClient : public CefClient,
         return;
       }
       std::cout << "KESTREL_NATIVE_CHROMIUM_MAIN_CLOSE_COMPLETE" << std::endl;
-      CefQuitMessageLoop();
+      kestrel_cef_quit_message_loop();
     }
   }
 
@@ -3118,7 +3119,7 @@ class KestrelClient : public CefClient,
           // The host intentionally makes all ordinary browser callbacks inert
           // once teardown starts. This lifecycle callback is the exception:
           // it is how the main process waits for every native BrowserView to
-          // finish closing before CefShutdown().
+          // finish closing before CEF shutdown.
           if (!owner_token.lock()) return;
           OnNativeUserBrowserClosed(tab_id, browser_id);
         },
@@ -5949,7 +5950,7 @@ class BridgeRouterReleaseTask final : public CefTask {
 
 // CEF owns the client while BrowserViews are being destructed. Retain the
 // application-level client through the native message loop as well, then
-// release it after OnBeforeClose has returned and before CefShutdown(). That
+// release it after OnBeforeClose has returned and before CEF shutdown. That
 // keeps the bridge router from being released re-entrantly by the BrowserView
 // graph during window teardown.
 CefRefPtr<KestrelClient> main_client_owner;
@@ -6663,7 +6664,7 @@ int main(int argc, char* argv[]) {
       if (!register_renderer_scheme()) {
         std::cerr << "Kestrel could not register its bundled renderer scheme."
                   << std::endl;
-        CefQuitMessageLoop();
+        kestrel_cef_quit_message_loop();
         return;
       }
       CefBrowserSettings browser_settings;
@@ -6690,7 +6691,7 @@ int main(int argc, char* argv[]) {
                     "kestrel", "app", renderer_scheme_factory)) {
               std::cerr << "Kestrel could not register its privileged renderer resources."
                         << std::endl;
-              CefQuitMessageLoop();
+              kestrel_cef_quit_message_loop();
               return;
             }
             if (chrome_tab_model_enabled) {
@@ -6724,7 +6725,7 @@ int main(int argc, char* argv[]) {
             if (!browser_view) {
               std::cerr << "Kestrel could not create its privileged shell view."
                         << std::endl;
-              CefQuitMessageLoop();
+              kestrel_cef_quit_message_loop();
               return;
             }
             CefWindow::CreateTopLevelWindow(
@@ -6751,7 +6752,7 @@ int main(int argc, char* argv[]) {
       if (!shell_context) {
         std::cerr << "Kestrel could not create its privileged shell profile."
                   << std::endl;
-        CefQuitMessageLoop();
+        kestrel_cef_quit_message_loop();
       }
         },
         extension_workbench, user_extensions_enabled, isolated_profile_path,
@@ -6759,9 +6760,10 @@ int main(int argc, char* argv[]) {
           return chrome_tab_model_enabled && main_client_owner
               ? main_client_owner->ChromeDefaultClient() : nullptr;
         }, "", "", native_default_shell));
-    if (!CefInitialize(main_args, settings, app.get(), nullptr)) {
+    if (!kestrel_cef_initialize(&main_args, &settings,
+                                KestrelCefAppToCapi(app.get()), nullptr)) {
       std::cerr << "Kestrel could not initialize Chromium." << std::endl;
-      return CefGetExitCode();
+      return kestrel_cef_get_exit_code();
     }
 
     KestrelAppDelegate* delegate = [[KestrelAppDelegate alloc] init];
@@ -6802,7 +6804,7 @@ int main(int argc, char* argv[]) {
       });
     });
     dispatch_resume(termination);
-    CefRunMessageLoop();
+    kestrel_cef_run_message_loop();
     termination_active->store(false, std::memory_order_release);
     dispatch_source_cancel(termination);
     signal(SIGTERM, previous_sigterm);
@@ -6844,7 +6846,7 @@ int main(int argc, char* argv[]) {
       renderer_scheme_factory = nullptr;
     }
     app = nullptr;
-    CefShutdown();
+    kestrel_cef_shutdown();
     live_extension_control.reset();
     if (private_chrome_pipe) private_chrome_pipe->Shutdown();
     private_chrome_pipe.reset();

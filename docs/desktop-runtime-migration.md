@@ -101,12 +101,14 @@ Core sidecar. It is not a Playwright shell or a second renderer: the full
 Kestrel renderer reaches the host through a local-only CEF bridge, and user
 browser tabs run as sibling native `CefBrowserView`s in the same window.
 
-The CEF host now calls a Rust static library for its HTTP/HTTPS external URL
-policy. The platform-independent static library cross-compiles for Apple
-Silicon macOS, x86_64 Linux, and x86_64 Windows GNU; CI runs its Rust tests and
-static-library build natively on Linux and Windows. The app host and its
-Objective-C++ window integration remain macOS-only. This is the first Rust
-component on the real host path; it does not replace the host process or
+The CEF host calls Rust static libraries for HTTP/HTTPS external URL policy,
+browser startup policy, and CEF process initialization, message-loop control,
+and shutdown. The lifecycle crate keeps CEF structs opaque and calls only
+pointer-based C API functions through the existing pinned CEF wrapper archive.
+Its C++ header statically checks every lifecycle prototype against the pinned
+CEF headers, while a narrow C++ adapter translates Kestrel's C++ `CefApp`
+callbacks into CEF's C callback object. The app host and its Objective-C++
+window integration remain macOS-only, so this lifecycle slice does not
 establish cross-platform desktop support.
 
 Use the native lane directly during development:
@@ -155,26 +157,25 @@ boundaries have been exercised.
 
 ## Cross-platform Rust CEF host evaluation
 
-The current native product candidate is a macOS C++/Objective-C++ host. The
-repository now has locked Rust crates for external URL and Chromium startup
-policy. Both crates are compiled into the real macOS CEF host; their policy
-tests and static-library builds also run separately on Linux and Windows. The
-startup-policy slice moves cross-platform browser-process switch decisions
-into Rust while the C++ adapter still calls CEF and the Objective-C++ app still
-owns macOS windows and processes. Rust does not yet initialize CEF or own the
-host lifecycle, so a Rust CEF host remains the next platform evaluation, not a
-completed Electron replacement.
+The current native product candidate remains a macOS C++/Objective-C++ host.
+The repository now has locked Rust crates for external URL policy, Chromium
+startup policy, and CEF lifecycle entrypoints. The Rust lifecycle crate is
+compiled into the macOS CEF host and helper, and CI builds its pointer-only
+CEF lifecycle ABI crate on Linux and Windows. The C++ adapter still owns CEF
+callback objects and converts `CefApp` to the C API; Objective-C++ still owns
+macOS windows and process integration. This moves actual CEF lifecycle calls
+into Rust but does not yet replace the host process or complete the Electron
+retirement.
 
-Use the maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs)
-as the first candidate. Its upstream target matrix lists Linux, macOS, and
-Windows on both x86_64 and ARM64, and its `156.3.0+156.0.15` release matches
-the CEF 156.0.15 line pinned by the current native host. An isolated build of
-the upstream `cefsimple` example completed on Apple Silicon against the
-matching standard CEF package. This verifies the bindings and build toolchain
-only: the repository still has no Rust Kestrel host, and no Kestrel renderer,
-bridge, profile, or feature path was exercised. The existing native runtime
-cache is trimmed; Rust CEF builds require the standard package with its CMake
-sources.
+The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
+the first candidate for a full Rust host. Their upstream target matrix lists
+Linux, macOS, and Windows on both x86_64 and ARM64, and the `156.3.0+156.0.15`
+release matches the CEF 156.0.15 line pinned by the current native host. An
+isolated build of the upstream `cefsimple` example completed on Apple Silicon
+against the matching standard CEF package. This verifies the bindings and
+build toolchain only: the repository still has no full Rust Kestrel host, and
+no Kestrel renderer, bridge, profile, or feature path was exercised. A full
+Rust CEF build requires the standard package with its CMake sources.
 
 An upstream [macOS ARM64 login crash report](https://github.com/tauri-apps/cef-rs/issues/456)
 describes a browser-process crash after submitting Google credentials with

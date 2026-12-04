@@ -5,6 +5,7 @@
 #include "include/cef_sandbox_mac.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "kestrel_chromium_app.h"
+#include "kestrel_cef_lifecycle.h"
 
 namespace {
 
@@ -49,5 +50,6 @@ int main(int argc, char* argv[]) {
   }
   CefRefPtr<KestrelChromiumApp> app(new KestrelChromiumApp(
       {}, extension_workbench, user_extensions_enabled));
-  return CefExecuteProcess(main_args, app.get(), nullptr);
+  return kestrel_cef_execute_process(&main_args,
+                                     KestrelCefAppToCapi(app.get()), nullptr);
 }

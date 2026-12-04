@@ -286,6 +286,20 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
 		const rustChromiumPolicy = join(rustChromiumPolicyTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_chromium_startup_policy.a");
 		if (!existsSync(rustChromiumPolicy)) throw new Error("The Rust Chromium startup policy static library was not produced.");
+		const rustCefLifecycleTargetDir = join(temporaryRoot, "native-chromium-cef-lifecycle-target");
+		run(process.env.CARGO ?? "cargo", [
+			"build",
+			"--locked",
+			"--release",
+			"--target",
+			"aarch64-apple-darwin",
+			"--manifest-path",
+			join(nativeHostRoot, "rust", "chromium-cef-lifecycle", "Cargo.toml"),
+			"--target-dir",
+			rustCefLifecycleTargetDir,
+		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
+		const rustCefLifecycle = join(rustCefLifecycleTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_chromium_cef_lifecycle.a");
+		if (!existsSync(rustCefLifecycle)) throw new Error("The Rust CEF lifecycle static library was not produced.");
 		await buildNativeVaultTools({ macos: join(paths.app, "Contents/MacOS"), cryptoObject: vaultCrypto, identity: signingIdentity });
 		run(compiler, [
 			...compileFlags,
@@ -309,6 +323,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			vaultCrypto,
 			rustUrlPolicy,
 			rustChromiumPolicy,
+			rustCefLifecycle,
 			join(nativeHostRoot, "src", "kestrel_native_core_key_dispatch.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_profile_transfer.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_prepared_profiles.mm"),
@@ -344,6 +359,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			"-o",
 			helperExecutable,
 			rustChromiumPolicy,
+			rustCefLifecycle,
 			...linkFlags,
 		]);
 		await chmod(helperExecutable, 0o755);

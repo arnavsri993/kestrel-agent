@@ -38,6 +38,7 @@
 #include "include/cef_id_mappers.h"
 #include "include/cef_path_util.h"
 #include "kestrel_chromium_app.h"
+#include "kestrel_cef_lifecycle.h"
 #include "kestrel_chromium_desktop.h"
 #include "native_external_url_queue.h"
 #include "native_external_url_validation.h"
@@ -221,7 +222,7 @@ class DesktopClient final : public CefClient, public CefLifeSpanHandler, public 
     NSWindow* window = view.window;
     if (window && ![window.title isEqualToString:@"Kestrel"]) window.title = @"Kestrel";
   }
-  void MaybeQuit() { if (closing_ && browsers_.empty() && automation_closed_) CefQuitMessageLoop(); }
+  void MaybeQuit() { if (closing_ && browsers_.empty() && automation_closed_) kestrel_cef_quit_message_loop(); }
   void PresentFirstWindow(CefRefPtr<CefBrowser> browser) {
     if (initial_window_presented_ || initial_window_presentation_pending_ || !browser) return;
     initial_window_presentation_pending_ = true;
@@ -1250,16 +1251,16 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     NSData* bytes = [NSJSONSerialization dataWithJSONObject:manifest options:0 error:&failure];
     if (!bytes || ![bytes writeToFile:[directory stringByAppendingPathComponent:@"com.kestrel.desktop.json"] options:NSDataWritingAtomic error:&failure]) {
       std::cerr << "Could not register Kestrel's native transport." << std::endl;
-      CefQuitMessageLoop(); return;
+      kestrel_cef_quit_message_loop(); return;
     }
     CefWindowInfo window;
     window.runtime_style = CEF_RUNTIME_STYLE_CHROME;
     CefBrowserSettings browser_settings;
-    if (!CefBrowserHost::CreateBrowserSync(window, desktop_client, "about:blank", browser_settings, nullptr, nullptr)) CefQuitMessageLoop();
+    if (!CefBrowserHost::CreateBrowserSync(window, desktop_client, "about:blank", browser_settings, nullptr, nullptr)) kestrel_cef_quit_message_loop();
   }, false, true, std::string(profile.UTF8String), [] { return desktop_client; },
       ui_path, std::string(extension_id.UTF8String));
   id<NSApplicationDelegate> owner_delegate = NSApp.delegate;
-  if (!CefInitialize(args, settings, app, nullptr)) { native_core_key_dispatcher.InvalidateOwner(key_owner); [broker terminate]; desktop_client = nullptr; desktop_broker_input = nil; return CefGetExitCode(); }
+  if (!kestrel_cef_initialize(&args, &settings, KestrelCefAppToCapi(app.get()), nullptr)) { native_core_key_dispatcher.InvalidateOwner(key_owner); [broker terminate]; desktop_client = nullptr; desktop_broker_input = nil; return kestrel_cef_get_exit_code(); }
   // CEF initializes Chromium's app controller during startup. Install our
   // embedding delegate and native menus afterwards, just as the CEF sample
   // does, so Quit owns the Core and messaging lifetimes as well as the window.
@@ -1286,7 +1287,7 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     KestrelDispatchToMainRunLoop(^{ if (termination_active->load(std::memory_order_acquire)) [NSApp terminate:nil]; });
   });
   dispatch_resume(termination);
-  CefRunMessageLoop();
+  kestrel_cef_run_message_loop();
   termination_active->store(false,std::memory_order_release);
   native_core_key_dispatcher.InvalidateOwner(key_owner);
   const bool transfer_stopped = !desktop_profile_transfer || [desktop_profile_transfer waitForShutdown:15.0];
@@ -1304,7 +1305,7 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
   if (broker.running) [broker terminate];
   desktop_client = nullptr;
   app = nullptr;
-  CefShutdown();
+  kestrel_cef_shutdown();
   desktop_menu_target = nil;
   desktop_profile_transfer = nil;
   return transfer_stopped ? 0 : 1;
