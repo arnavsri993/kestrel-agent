@@ -1,7 +1,10 @@
 // Exact dependency floor policy for the retained desktop packaging toolchain.
 export const MINIMATCH_SAFE_VERSION = "11.0.10";
 export const CROSS_SPAWN_SAFE_VERSION = "7.1.2";
-export const TAR_SAFE_VERSION = "8.0.2";
+export const TAR_SAFE_VERSION = "8.0.4";
+export const NODE_GYP_VERSION = "12.4.0";
+export const NODE_GYP_PATCH = "e52d8804db1e9759e4f07af757e58e949175f296dd9eb19e76ed8f8da47979de";
+export const NODE_GYP_SOURCE = "b3904a666876007099188090706bd9ae48ce33246c69cf19f33fab2d010407ec";
 export const PICOMATCH_ADVISORY = "GHSA-fc5q-39xc-vjpf";
 export const PICOMATCH_VERSION = "4.0.5";
 // The authoritative GitHub advisory has no fixed-version event, but the live
@@ -235,6 +238,15 @@ export function verifyManifest(workspace, lock, patchHashes) {
   ]) {
     if (!lock.packages?.[name]) fail(`Patched package missing from lock: ${name}.`);
   }
+  const nodeGyp = `node-gyp@${NODE_GYP_VERSION}`;
+  if (
+    declared[nodeGyp] !== `patches/${nodeGyp}.patch` ||
+    locked[nodeGyp] !== NODE_GYP_PATCH ||
+    patchHashes.nodeGyp !== NODE_GYP_PATCH ||
+    !lock.snapshots?.[`${nodeGyp}(patch_hash=${NODE_GYP_PATCH})`] ||
+    lock.snapshots?.[nodeGyp]
+  )
+    fail("node-gyp tar 8 compatibility patch or lock mismatch.");
   if (
     declared["picomatch@4.0.5"] !== "patches/picomatch@4.0.5.patch" ||
     locked["picomatch@4.0.5"] !== PICOMATCH_PATCH ||
@@ -276,4 +288,9 @@ export function verifySourceHashes(version, sourceHashes, braceHashes, braceVers
     Object.entries(BRACE).some(([file, hash]) => braceHashes[file] !== hash)
   )
     fail(`Installed brace-expansion for minimatch ${version} does not match 5.0.12.`);
+}
+
+export function verifyNodeGypSourceHash(sourceHash) {
+  if (sourceHash !== NODE_GYP_SOURCE)
+    fail("Installed node-gyp source does not match reviewed tar 8 compatibility patch.");
 }

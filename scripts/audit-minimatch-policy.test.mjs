@@ -8,6 +8,9 @@ import {
   BRACE,
   CROSS_SPAWN_SAFE_VERSION,
   MINIMATCH_SAFE_VERSION,
+  NODE_GYP_PATCH,
+  NODE_GYP_SOURCE,
+  NODE_GYP_VERSION,
   PATCHES,
   PICOMATCH_ADVISORY,
   PICOMATCH_AUDIT_PATCHED_VERSIONS,
@@ -21,6 +24,7 @@ import {
   auditEnvironment,
   parseAuditResult,
   verifyManifest,
+  verifyNodeGypSourceHash,
   verifySourceHashes,
 } from "./audit-minimatch-policy.mjs";
 
@@ -72,6 +76,10 @@ function manifest() {
       {},
     ]),
   );
+  const nodeGyp = `node-gyp@${NODE_GYP_VERSION}`;
+  patchedDependencies[nodeGyp] = `patches/${nodeGyp}.patch`;
+  locked[nodeGyp] = NODE_GYP_PATCH;
+  snapshots[`${nodeGyp}(patch_hash=${NODE_GYP_PATCH})`] = {};
   snapshots[`minimatch@${MINIMATCH_SAFE_VERSION}`] = {};
   snapshots[`picomatch@${PICOMATCH_VERSION}(patch_hash=${PICOMATCH_PATCH})`] = {};
   patchedDependencies[`picomatch@${PICOMATCH_VERSION}`] =
@@ -90,7 +98,7 @@ function manifest() {
       patchedDependencies,
     },
     { patchedDependencies: locked, packages, snapshots },
-    { ...PATCHES, picomatch: PICOMATCH_PATCH },
+    { ...PATCHES, nodeGyp: NODE_GYP_PATCH, picomatch: PICOMATCH_PATCH },
   ];
 }
 
@@ -201,6 +209,9 @@ describe("dependency audit policy", () => {
         workspace.overrides.minimatch = MINIMATCH_SAFE_VERSION;
       },
       ([workspace]) => {
+        delete workspace.patchedDependencies[`node-gyp@${NODE_GYP_VERSION}`];
+      },
+      ([workspace]) => {
         delete workspace.patchedDependencies["minimatch@3.1.5"];
       },
       ([, lock]) => {
@@ -211,6 +222,9 @@ describe("dependency audit policy", () => {
       },
       ([, lock]) => {
         delete lock.packages[`tar@${TAR_SAFE_VERSION}`];
+      },
+      ([, lock]) => {
+        lock.patchedDependencies[`node-gyp@${NODE_GYP_VERSION}`] = "bad";
       },
       ([, lock]) => {
         lock.snapshots["minimatch@3.1.5"] = {};
@@ -244,6 +258,11 @@ describe("dependency audit policy", () => {
       ).toThrow(/brace/);
     }
     expect(() => verifySourceHashes(MINIMATCH_SAFE_VERSION, {}, { ...BRACE }, "5.0.12")).toThrow(/minimatch/);
+  });
+
+  it("requires the exact installed node-gyp tar 8 compatibility source", () => {
+    expect(() => verifyNodeGypSourceHash(NODE_GYP_SOURCE)).not.toThrow();
+    expect(() => verifyNodeGypSourceHash("changed source")).toThrow(/node-gyp source/);
   });
 
   it("rejects entrypoint redirection in each retained legacy minimatch manifest", () => {

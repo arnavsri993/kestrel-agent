@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ALLOWED_PATHS, BRACE, CROSS_SPAWN_SAFE_VERSION, MINIMATCH_SAFE_VERSION, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, TAR_SAFE_VERSION, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyManifest, verifySourceHashes } from "./audit-minimatch-policy.mjs";
+import { ALLOWED_PATHS, BRACE, CROSS_SPAWN_SAFE_VERSION, MINIMATCH_SAFE_VERSION, NODE_GYP_PATCH, NODE_GYP_SOURCE, NODE_GYP_VERSION, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, TAR_SAFE_VERSION, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyManifest, verifyNodeGypSourceHash, verifySourceHashes } from "./audit-minimatch-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -43,7 +43,11 @@ function verifyConfiguration() {
   const yaml = builder("js-yaml");
   const workspace = yaml.load(readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"));
   const lock = yaml.load(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"));
-  verifyManifest(workspace, lock, { ...Object.fromEntries(Object.keys(PATCHES).map(version => [version, hash(join(root, "patches", `minimatch@${version}.patch`))])), picomatch: hash(join(root, "patches", "picomatch@4.0.5.patch")) });
+  verifyManifest(workspace, lock, {
+    ...Object.fromEntries(Object.keys(PATCHES).map(version => [version, hash(join(root, "patches", `minimatch@${version}.patch`))])),
+    nodeGyp: hash(join(root, "patches", `node-gyp@${NODE_GYP_VERSION}.patch`)),
+    picomatch: hash(join(root, "patches", "picomatch@4.0.5.patch")),
+  });
 }
 function verifyPackageVersion(consumer, name, expected) {
   const packagePath = consumer.resolve(`${name}/package.json`);
@@ -73,7 +77,12 @@ function verifyInstalled() {
   const universal = createRequire(appBuilder.resolve("@electron/universal/package.json"));
   const builderUtil = createRequire(appBuilder.resolve("builder-util/package.json"));
   const electronRebuild = createRequire(appBuilder.resolve("@electron/rebuild"));
-  const nodeGyp = createRequire(electronRebuild.resolve("node-gyp"));
+  const nodeGypPackage = electronRebuild.resolve("node-gyp/package.json");
+  const nodeGyp = createRequire(nodeGypPackage);
+  if (!nodeGypPackage.includes(`node-gyp@${NODE_GYP_VERSION}_patch_hash=${NODE_GYP_PATCH}`)) {
+    throw new Error("Resolved node-gyp does not include the reviewed tar 8 compatibility patch.");
+  }
+  verifyNodeGypSourceHash(hash(join(dirname(nodeGypPackage), "lib/install.js")));
   const website = createRequire(join(root, "apps/website/package.json"));
   const serve = createRequire(website.resolve("serve/package.json"));
   const clipboardy = createRequire(serve.resolve("clipboardy"));
