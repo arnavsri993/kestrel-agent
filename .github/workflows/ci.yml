@@ -17,7 +17,9 @@ jobs:
   core:
     name: Core, website, and security (macOS)
     runs-on: macos-15
-    timeout-minutes: 35
+    # The full CEF extension and native-browser smoke sequence exceeds the
+    # previous 35-minute ceiling before later parity checks can run.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
