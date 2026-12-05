@@ -545,10 +545,6 @@ impl Reservation {
 
         let current = named_parent_identity == self.parent_identity
             && named_lock_identity == self.lock_identity;
-        #[cfg(test)]
-        if !current {
-            eprintln!("named parent or lock identity differs from the held handle");
-        }
         current
     }
 }
@@ -572,6 +568,7 @@ mod tests {
     use super::{acquire, current_user_token_information, lock_file_path, user_sid, wide_path};
     use crate::ERROR_BUSY;
     use std::fs;
+    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -687,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn replacing_parent_or_lock_invalidates_the_held_fence() {
+    fn replacing_lock_invalidates_the_held_fence_and_parent_replacement_is_safe() {
         let tree = TestTree::new();
         let profile = tree.profile();
         let parent = profile.parent().expect("profile parent");
@@ -700,8 +697,24 @@ mod tests {
         drop(held);
 
         let held = acquire(path).expect("acquire again");
-        fs::rename(parent, tree.0.join("moved-parent")).expect("move parent path");
-        fs::create_dir(profile.parent().expect("profile parent")).expect("replace parent path");
-        assert!(!held.is_current());
+        // Windows may reject renaming a directory tree while its reservation is held.
+        match fs::rename(parent, tree.0.join("moved-parent")) {
+            Ok(()) => {
+                fs::create_dir(profile.parent().expect("profile parent"))
+                    .expect("replace parent path");
+                assert!(!held.is_current());
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.kind(),
+                    ErrorKind::PermissionDenied,
+                    "move parent path"
+                );
+                assert!(
+                    held.is_current(),
+                    "a rejected rename keeps the held path current"
+                );
+            }
+        }
     }
 }
