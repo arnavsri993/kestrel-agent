@@ -7,6 +7,6 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 sha2 = "0.10"
