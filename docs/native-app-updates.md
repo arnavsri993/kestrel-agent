@@ -25,6 +25,9 @@ are disabled. Kestrel's native quit flow owns CEF, Core, and profile-transfer
 shutdown. The signed two-version canary must prove Sparkle reaches a clean
 process exit, installs and relaunches the newer bundle, and preserves a
 disposable profile and vault. Source wiring alone is not update acceptance.
+The native builder re-signs Sparkle's XPC services and helper tools individually,
+preserves the Downloader entitlement metadata, then re-seals the enclosing app
+without recursively applying Kestrel's entitlements to Sparkle.
 See Sparkle's [updater delegate API](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUpdaterDelegate.html)
 and [standard updater controller](https://sparkle-project.org/documentation/api-reference/Classes/SPUStandardUpdaterController.html).
 

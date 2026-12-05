@@ -72,6 +72,24 @@ function configureNativeUpdateInfoPlist(infoPlist, config) {
 	}
 }
 
+async function restoreAndSignSparkleFramework({ sourceFramework, destinationFramework, signingIdentity }) {
+	// The app's general deep-sign pass uses its own entitlements. Restore the
+	// pinned framework first, then re-sign Sparkle's components individually so
+	// their helper metadata is preserved and app entitlements do not leak in.
+	await rm(destinationFramework, { recursive: true, force: true });
+	run("/usr/bin/ditto", ["--rsrc", "--extattr", "--acl", sourceFramework, destinationFramework]);
+	const signSparkleComponent = (relativePath, preserveEntitlements = false) => {
+		const args = ["--force", "--sign", signingIdentity, "--options", "runtime"];
+		if (preserveEntitlements) args.push("--preserve-metadata=entitlements");
+		run("/usr/bin/codesign", [...args, join(destinationFramework, relativePath)]);
+	};
+	signSparkleComponent("Versions/B/XPCServices/Installer.xpc");
+	signSparkleComponent("Versions/B/XPCServices/Downloader.xpc", true);
+	signSparkleComponent("Versions/B/Autoupdate");
+	signSparkleComponent("Versions/B/Updater.app");
+	signSparkleComponent("");
+}
+
 function appPaths(rootPath) {
 	const app = join(rootPath, "Kestrel.app");
 	return {
@@ -392,6 +410,23 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		run("/usr/bin/codesign", [
 			"--force",
 			"--deep",
+			"--sign",
+			signingIdentity,
+			"--options",
+			"runtime",
+			"--entitlements",
+			entitlements,
+			paths.app,
+		]);
+		await restoreAndSignSparkleFramework({
+			sourceFramework: join(sparkleStage, "Sparkle.framework"),
+			destinationFramework: join(paths.frameworks, "Sparkle.framework"),
+			signingIdentity,
+		});
+		// Re-seal the enclosing app without --deep. Sparkle's XPC/helper
+		// signatures above must retain their own entitlement metadata.
+		run("/usr/bin/codesign", [
+			"--force",
 			"--sign",
 			signingIdentity,
 			"--options",
