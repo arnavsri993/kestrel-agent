@@ -6,6 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 const ERROR_NONE: c_int = 0;
+#[cfg(unix)]
 const ERROR_BUSY: c_int = 1;
 const ERROR_UNSAFE: c_int = 2;
 const ERROR_FAILED: c_int = 3;
@@ -510,5 +511,19 @@ mod tests {
             Some(ERROR_UNSAFE)
         );
         assert!(fs::metadata(&profile).expect("profile metadata").is_dir());
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_platform_tests {
+    use super::{platform, ERROR_FAILED};
+
+    #[test]
+    fn profile_reservation_fails_closed_until_a_native_implementation_exists() {
+        assert_eq!(
+            platform::acquire(b"C:\\Kestrel\\Profile").err(),
+            Some(ERROR_FAILED)
+        );
+        assert!(!unsafe { platform::is_current(std::ptr::null()) });
     }
 }
