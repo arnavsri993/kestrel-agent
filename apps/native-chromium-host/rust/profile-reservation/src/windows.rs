@@ -491,11 +491,21 @@ pub unsafe fn release(handle: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
-    use super::{acquire, lock_file_path};
+    use super::{acquire, current_user_token_information, lock_file_path, user_sid, wide_path};
     use crate::ERROR_BUSY;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE,
+        SET_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
+    };
+    use windows_sys::Win32::Security::{
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
 
     static NEXT_TREE: AtomicUsize = AtomicUsize::new(0);
 
@@ -509,6 +519,7 @@ mod tests {
                 std::process::id()
             ));
             fs::create_dir(&path).expect("create private test root");
+            set_private_test_acl(&path);
             Self(path)
         }
 
@@ -519,6 +530,47 @@ mod tests {
             fs::create_dir(&profile).expect("create private profile");
             fs::canonicalize(profile).expect("canonicalize private profile")
         }
+    }
+
+    fn set_private_test_acl(path: &Path) {
+        let token_information = current_user_token_information().expect("read current user SID");
+        let user = user_sid(&token_information);
+        let mut entry = EXPLICIT_ACCESS_W {
+            grfAccessPermissions: 0x1000_0000,
+            grfAccessMode: SET_ACCESS,
+            grfInheritance: OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+            Trustee: TRUSTEE_W {
+                MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                TrusteeForm: TRUSTEE_IS_SID,
+                TrusteeType: TRUSTEE_IS_USER,
+                ptstrName: user.cast(),
+                ..Default::default()
+            },
+        };
+        let mut acl = null_mut();
+        assert_eq!(
+            unsafe { SetEntriesInAclW(1, &mut entry, null(), &mut acl) },
+            0,
+            "build private test DACL"
+        );
+        let wide_path = wide_path(path).expect("encode test root path");
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION
+                    | DACL_SECURITY_INFORMATION
+                    | PROTECTED_DACL_SECURITY_INFORMATION,
+                user,
+                null_mut(),
+                acl,
+                null_mut(),
+            )
+        };
+        unsafe {
+            LocalFree(acl.cast());
+        }
+        assert_eq!(status, 0, "set private test DACL");
     }
 
     impl Drop for TestTree {
