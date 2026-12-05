@@ -14,6 +14,8 @@ import { buildNativeVaultTools } from "./build-native-vault-tools.mjs";
 import { validateNativeVaultCefRuntime } from "./native-vault-cef-runtime.mjs";
 import { sealPackagedVaultRecord } from "./native-vault-bundle-record.mjs";
 import { selectNativeVaultRuntime } from "./native-vault-runtime-selection.mjs";
+import { nativeUpdateConfigForBuild, nativeUpdateInfoPlistEntries } from "./native-app-update-config.mjs";
+import { prepareSparkle } from "./prepare-sparkle-native.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temporaryRoot = join(root, ".tmp");
@@ -61,6 +63,15 @@ function run(command, arguments_, options = {}) {
 	execFileSync(command, arguments_, { cwd: root, stdio: "inherit", ...options });
 }
 
+function configureNativeUpdateInfoPlist(infoPlist, config) {
+	for (const { key, type, value } of nativeUpdateInfoPlistEntries(config)) {
+		const operation = ["CFBundleIdentifier", "CFBundleVersion", "CFBundleShortVersionString"].includes(key)
+			? "-replace"
+			: "-insert";
+		run("/usr/bin/plutil", [operation, key, `-${type}`, String(value), infoPlist]);
+	}
+}
+
 function appPaths(rootPath) {
 	const app = join(rootPath, "Kestrel.app");
 	return {
@@ -98,6 +109,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 	);
 	assertTemporaryPath(destination);
 	const releaseBuild = process.argv.includes("--release");
+	const updateConfig = nativeUpdateConfigForBuild({ releaseBuild });
 	const signingIdentity =
 		argumentValue("--codesign-identity") ?? process.env.KESTREL_NATIVE_CODESIGN_IDENTITY ?? "-";
 	if (releaseBuild && signingIdentity === "-")
@@ -155,6 +167,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(nativeHostRoot, "build", "Info.plist"),
 			join(paths.app, "Contents", "Info.plist"),
 		);
+		configureNativeUpdateInfoPlist(join(paths.app, "Contents", "Info.plist"), updateConfig);
 		await copyFile(join(runtime, "LICENSE.txt"), join(paths.resources, "CEF_LICENSE.txt"));
 		await copyFile(join(root, "apps/desktop/build/icon.icns"), join(paths.resources, "AppIcon.icns"));
 		if (vaultRuntimeEvidence) {
@@ -189,6 +202,9 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(runtime, "Release", "Chromium Embedded Framework.framework"),
 			join(paths.frameworks, "Chromium Embedded Framework.framework"),
 		]);
+		const sparkleStage = await prepareSparkle(join(staging, "verified-sparkle"));
+		run("/usr/bin/ditto", ["--rsrc", "--extattr", "--acl",
+			join(sparkleStage, "Sparkle.framework"), join(paths.frameworks, "Sparkle.framework")]);
 		run("/usr/bin/ditto", [
 			"--rsrc",
 			"--extattr",
@@ -227,9 +243,13 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			sdkPath,
 			"-I",
 			runtime,
+			"-F",
+			paths.frameworks,
 		];
 		const linkFlags = [
 			wrapper,
+			"-framework",
+			"Sparkle",
 			"-framework",
 			"AppKit",
 			"-framework",

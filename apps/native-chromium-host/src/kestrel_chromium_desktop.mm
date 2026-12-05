@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <AVFoundation/AVFoundation.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <Sparkle/Sparkle.h>
 #include <algorithm>
 #include <poll.h>
 #include <pwd.h>
@@ -525,8 +526,32 @@ static KestrelNativeProfileTransferController* desktop_profile_transfer;
 @end
 
 static KestrelChromiumMenuTarget* desktop_menu_target;
+static SPUStandardUpdaterController* native_update_controller;
+
+SPUStandardUpdaterController* CreateNativeUpdateControllerIfConfigured() {
+  NSBundle* bundle = [NSBundle mainBundle];
+  id feed = [bundle objectForInfoDictionaryKey:@"SUFeedURL"];
+  id key = [bundle objectForInfoDictionaryKey:@"SUPublicEDKey"];
+  if (![feed isKindOfClass:[NSString class]] || [(NSString*)feed length] == 0 ||
+      ![key isKindOfClass:[NSString class]] || [(NSString*)key length] == 0) {
+    return nil;
+  }
+
+  // Native release builds insert only a reviewed HTTPS appcast and its
+  // Ed25519 key. Automatic checks and installations remain disabled; only a
+  // user-initiated menu action can start an update. A signed two-version
+  // canary must prove Sparkle's quit, install, and relaunch behavior.
+  SPUStandardUpdaterController* controller =
+      [[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO
+                                                  updaterDelegate:nil
+                                               userDriverDelegate:nil];
+  [controller startUpdater];
+  return controller;
+}
+
 static void InstallDesktopMenu() {
   desktop_menu_target = [[KestrelChromiumMenuTarget alloc] init];
+  native_update_controller = CreateNativeUpdateControllerIfConfigured();
   NSMenu* main = [[NSMenu alloc] init];
   auto submenu = [main](NSString* title) {
     NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
@@ -539,6 +564,13 @@ static void InstallDesktopMenu() {
   const auto cmd = NSEventModifierFlagCommand;
   NSMenu* app_menu = submenu(@"Kestrel");
   [app_menu addItemWithTitle:@"About Kestrel" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+  if (native_update_controller) {
+    NSMenuItem* updates = [app_menu addItemWithTitle:@"Check for Updates…"
+                                               action:@selector(checkForUpdates:)
+                                        keyEquivalent:@""];
+    updates.target = native_update_controller;
+    [app_menu addItem:NSMenuItem.separatorItem];
+  }
   NSMenuItem* settings = [app_menu addItemWithTitle:@"Settings…" action:@selector(settings:) keyEquivalent:@","]; settings.target = desktop_menu_target;
   NSMenuItem* transfer = [app_menu addItemWithTitle:@"Transfer Conversations & Memory…" action:@selector(transferCore:) keyEquivalent:@""]; transfer.target = desktop_menu_target;
   NSMenuItem* recovery = [app_menu addItemWithTitle:@"Review Interrupted Transfers…" action:@selector(recoverCore:) keyEquivalent:@""]; recovery.target = desktop_menu_target;

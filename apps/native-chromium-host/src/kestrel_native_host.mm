@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#import <Sparkle/Sparkle.h>
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +28,9 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+
+SPUStandardUpdaterController* CreateNativeUpdateControllerIfConfigured();
+static SPUStandardUpdaterController* native_update_controller;
 
 #include "include/cef_application_mac.h"
 #include "include/cef_browser.h"
@@ -6194,6 +6198,8 @@ class KestrelWindowDelegate : public CefWindowDelegate {
   return YES;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
+  // Keep AppKit-initiated termination behind Kestrel's tracked CEF, Core, and
+  // profile-transfer shutdown before a native bundle can be replaced.
   if (CloseKestrelChromiumDesktop()) return NSTerminateCancel;
   if (native_default_shell_enabled && native_profile_transfer) {
     [native_profile_transfer shutdown];
@@ -6234,12 +6240,20 @@ class KestrelWindowDelegate : public CefWindowDelegate {
 static void InstallNativeProfileMenu() {
   static KestrelNativeProfileMenuTarget* target;
   target = [[KestrelNativeProfileMenuTarget alloc] init];
+  native_update_controller = CreateNativeUpdateControllerIfConfigured();
   NSMenu* main = [[NSMenu alloc] init];
   NSMenuItem* appItem = [[NSMenuItem alloc] initWithTitle:@"Kestrel" action:nil keyEquivalent:@""];
   NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Kestrel"];
   appItem.submenu = appMenu;
   [main addItem:appItem];
   [appMenu addItemWithTitle:@"About Kestrel" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+  if (native_update_controller) {
+    NSMenuItem* updates = [appMenu addItemWithTitle:@"Check for Updates…"
+                                               action:@selector(checkForUpdates:)
+                                        keyEquivalent:@""];
+    updates.target = native_update_controller;
+    [appMenu addItem:NSMenuItem.separatorItem];
+  }
   NSMenuItem* transfer = [appMenu addItemWithTitle:@"Transfer Conversations & Memory…" action:@selector(transferCore:) keyEquivalent:@""];
   transfer.target = target;
   NSMenuItem* recovery = [appMenu addItemWithTitle:@"Review Interrupted Transfers…" action:@selector(recoverCore:) keyEquivalent:@""];
