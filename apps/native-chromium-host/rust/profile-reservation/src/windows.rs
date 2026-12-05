@@ -79,19 +79,37 @@ fn canonical_profile(path: &[u8]) -> Result<(PathBuf, Vec<u8>), c_int> {
             .iter()
             .any(|byte| *byte == 0 || *byte < 32 || *byte == 127)
     {
+        #[cfg(test)]
+        eprintln!("canonical profile rejected empty, oversized, or control-byte input");
         return Err(ERROR_UNSAFE);
     }
-    let text = std::str::from_utf8(path).map_err(|_| ERROR_UNSAFE)?;
+    let text = std::str::from_utf8(path).map_err(|_| {
+        #[cfg(test)]
+        eprintln!("canonical profile rejected non-UTF-8 input");
+        ERROR_UNSAFE
+    })?;
     let requested = PathBuf::from(text);
     if !requested.is_absolute() {
+        #[cfg(test)]
+        eprintln!("canonical profile rejected a non-absolute path");
         return Err(ERROR_UNSAFE);
     }
-    let canonical = fs::canonicalize(&requested).map_err(|_| ERROR_UNSAFE)?;
-    let canonical_text = canonical.to_str().ok_or(ERROR_UNSAFE)?;
+    let canonical = fs::canonicalize(&requested).map_err(|_| {
+        #[cfg(test)]
+        eprintln!("canonical profile filesystem resolution failed");
+        ERROR_UNSAFE
+    })?;
+    let canonical_text = canonical.to_str().ok_or_else(|| {
+        #[cfg(test)]
+        eprintln!("canonical profile path is not UTF-8");
+        ERROR_UNSAFE
+    })?;
     let canonical_bytes = canonical_text.as_bytes().to_vec();
     if canonical_bytes != path
         || canonical.as_os_str().encode_wide().count() > MAX_PROFILE_PATH_UNITS
     {
+        #[cfg(test)]
+        eprintln!("canonical profile path differs from supplied path");
         return Err(ERROR_UNSAFE);
     }
     Ok((canonical, canonical_bytes))
@@ -117,6 +135,8 @@ fn open_path(
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        #[cfg(test)]
+        eprintln!("CreateFileW failed with {}", unsafe { GetLastError() });
         return Err(ERROR_UNSAFE);
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
@@ -207,6 +227,8 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
         )
     };
     if status != 0 || descriptor.is_null() {
+        #[cfg(test)]
+        eprintln!("GetSecurityInfo failed with {status}");
         if !descriptor.is_null() {
             unsafe {
                 LocalFree(descriptor);
@@ -237,6 +259,15 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
         && dacl_present != 0
         && !descriptor_dacl.is_null();
 
+    #[cfg(test)]
+    if !safe {
+        eprintln!(
+            "ACL rejected before ACE scan: descriptor_valid={descriptor_valid}, owner_matches={}, dacl_present={dacl_present}, dacl_is_null={}",
+            !owner.is_null() && !user.is_null() && unsafe { EqualSid(owner, user) != 0 },
+            descriptor_dacl.is_null(),
+        );
+    }
+
     if safe {
         let count = unsafe { (*descriptor_dacl).AceCount };
         for index in 0..count {
@@ -254,12 +285,16 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                     let ace = unsafe { &*ace_pointer.cast::<ACCESS_ALLOWED_ACE>() };
                     let sid = std::ptr::addr_of!(ace.SidStart).cast_mut().cast();
                     if !trusted_sid(sid, user) {
+                        #[cfg(test)]
+                        eprintln!("ACL rejected an untrusted allow ACE at index {index}");
                         safe = false;
                         break;
                     }
                 }
                 _ => {
                     // Unknown or conditional allow ACEs fail closed.
+                    #[cfg(test)]
+                    eprintln!("ACL rejected ACE type {} at index {index}", header.AceType);
                     safe = false;
                     break;
                 }
@@ -280,8 +315,14 @@ fn private_directory(
     let info = file_info(handle)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
         || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || !private_acl(handle, token_information)
     {
+        #[cfg(test)]
+        eprintln!("private directory rejected by file attributes");
+        return Err(ERROR_UNSAFE);
+    }
+    if !private_acl(handle, token_information) {
+        #[cfg(test)]
+        eprintln!("private directory rejected by ACL");
         return Err(ERROR_UNSAFE);
     }
     Ok((info, FileIdentity::from_info(&info)))
@@ -298,8 +339,14 @@ fn private_lock(
         || info.nNumberOfLinks != 1
         || unsafe { GetFileSizeEx(handle, &mut length) } == 0
         || length != 0
-        || !private_acl(handle, token_information)
     {
+        #[cfg(test)]
+        eprintln!("private lock rejected by file attributes, links, or size");
+        return Err(ERROR_UNSAFE);
+    }
+    if !private_acl(handle, token_information) {
+        #[cfg(test)]
+        eprintln!("private lock rejected by ACL");
         return Err(ERROR_UNSAFE);
     }
     Ok((info, FileIdentity::from_info(&info)))
@@ -328,6 +375,8 @@ fn open_or_create_lock(path: &Path, token_information: &[usize]) -> Result<Owned
     } else {
         let error = unsafe { GetLastError() };
         if error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS {
+            #[cfg(test)]
+            eprintln!("lock file creation failed with {error}");
             return Err(ERROR_UNSAFE);
         }
         let existing = unsafe {
@@ -342,6 +391,10 @@ fn open_or_create_lock(path: &Path, token_information: &[usize]) -> Result<Owned
             )
         };
         if existing == INVALID_HANDLE_VALUE || existing.is_null() {
+            #[cfg(test)]
+            eprintln!("opening existing lock file failed with {}", unsafe {
+                GetLastError()
+            });
             return Err(ERROR_UNSAFE);
         }
         unsafe { OwnedHandle::from_raw_handle(existing) }
@@ -373,6 +426,8 @@ impl Reservation {
         }
         let parent_path = fs::canonicalize(profile_parent).map_err(|_| ERROR_UNSAFE)?;
         if parent_path != profile_parent {
+            #[cfg(test)]
+            eprintln!("profile parent is not canonical");
             return Err(ERROR_UNSAFE);
         }
 
@@ -410,6 +465,8 @@ impl Reservation {
         let (_, profile_identity_after) =
             private_directory(raw(&profile_after), &token_information)?;
         if profile_identity_after != profile_identity {
+            #[cfg(test)]
+            eprintln!("profile directory identity changed during acquisition");
             return Err(ERROR_UNSAFE);
         }
 
@@ -425,6 +482,8 @@ impl Reservation {
             lock_identity,
         });
         if !reservation.is_current() {
+            #[cfg(test)]
+            eprintln!("reservation failed its initial current check");
             return Err(ERROR_UNSAFE);
         }
         Ok(reservation)
@@ -471,7 +530,13 @@ impl Reservation {
             return false;
         };
 
-        named_parent_identity == self.parent_identity && named_lock_identity == self.lock_identity
+        let current = named_parent_identity == self.parent_identity
+            && named_lock_identity == self.lock_identity;
+        #[cfg(test)]
+        if !current {
+            eprintln!("named parent or lock identity differs from the held handle");
+        }
+        current
     }
 }
 
