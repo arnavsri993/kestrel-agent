@@ -105,15 +105,20 @@ The CEF host calls Rust static libraries for HTTP/HTTPS external URL policy,
 browser startup policy, profile reservation, and CEF process initialization,
 message-loop control, and shutdown. The lifecycle crate keeps CEF structs opaque
 and calls only pointer-based C API functions through the existing pinned CEF
-wrapper archive. Profile reservation now runs in Rust on Unix and retains its
-owner-only directory checks, symlink and replacement detection, and nonblocking
-OS file lock. The C++ reservation class is a small RAII adapter around that Rust
-handle. The Rust crate builds on Windows, but its reservation API fails closed
-there because a Windows profile reservation implementation is not in place. A
-narrow C++ adapter still translates Kestrel's C++ `CefApp` callbacks into the
-CEF C callback object. The
-app host and its Objective-C++ window integration remain macOS-only, so these
-Rust components do not establish cross-platform desktop support.
+wrapper archive. Profile reservation runs in Rust on Unix and Windows. Unix
+enforces private owner-only directories and a nonblocking OS file lock. Windows
+checks the current owner, rejects broad DACL grants, and uses a nonblocking
+exclusive file-range lock. Both implementations validate the private profile
+before and after acquiring the fence, then compare the parent and lock paths
+with the identities held by the reservation. The fence belongs to the
+canonical profile path: replacing its directory keeps the path reserved, while
+replacing its parent or lock invalidates the handle. The C++ reservation class
+is a small RAII adapter around that Rust handle. Linux CI tests the Unix
+implementation and Windows CI tests the native Windows path. A narrow C++
+adapter still translates Kestrel's C++ `CefApp` callbacks into the CEF C
+callback object. The app host and its Objective-C++ window integration remain
+macOS-only, so these Rust components do not establish cross-platform desktop
+support.
 
 Use the native lane directly during development:
 
@@ -165,10 +170,8 @@ The current native product candidate remains a macOS C++/Objective-C++ host.
 The repository now has locked Rust crates for external URL policy, Chromium
 startup policy, profile reservation, and CEF lifecycle entrypoints. The Rust
 lifecycle and profile reservation crates are compiled into the macOS CEF host;
-CI tests the Unix implementation on Linux and checks the crate's Windows build.
-The profile reservation implementation is Unix-only and deliberately fails
-closed on Windows until its directory and file-lock security rules have a
-native implementation. The C++ adapter still owns CEF callback objects and
+CI tests the Unix reservation on Linux and the Windows ACL/file-lock
+implementation on Windows. The C++ adapter still owns CEF callback objects and
 converts `CefApp` to the C API; Objective-C++ still owns macOS windows and process
 integration. This moves more shared host behavior into Rust but does not yet
 replace the host process or complete the Electron retirement.

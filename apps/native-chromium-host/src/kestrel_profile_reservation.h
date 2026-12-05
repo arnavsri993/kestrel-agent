@@ -7,7 +7,8 @@
 namespace kestrel {
 enum class ProfileReservationError { kNone, kBusy, kUnsafe, kFailed };
 
-// Reserves an external fence only. It does not prove the profile is offline.
+// Reserves an external fence only. Platform ACL checks protect private data;
+// the reservation does not prove that a profile is otherwise offline.
 class ProfileReservation {
  public:
   static std::unique_ptr<ProfileReservation> Acquire(

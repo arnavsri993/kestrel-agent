@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 const ERROR_NONE: c_int = 0;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const ERROR_BUSY: c_int = 1;
 const ERROR_UNSAFE: c_int = 2;
 const ERROR_FAILED: c_int = 3;
@@ -292,7 +292,11 @@ mod platform {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
+
+#[cfg(not(any(unix, windows)))]
 mod platform {
     use super::ERROR_FAILED;
     use std::ffi::c_void;
@@ -514,7 +518,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(unix)))]
+#[cfg(all(test, not(any(unix, windows))))]
 mod unsupported_platform_tests {
     use super::{platform, ERROR_FAILED};
 
