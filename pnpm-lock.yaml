@@ -26,6 +26,7 @@ overrides:
   fast-uri@>=3.0.0 <3.1.9: 3.1.9
 
 patchedDependencies:
+  glob@7.2.3: 1a3a9d46b4d1d5a968765305e78f77e319b029586bf01f5a34a112a8fb636fdf
   minimatch@3.1.5: 705181d6ce27255ac9b9769d779e324711acf7c08b1514e9db7d03a986de7465
   minimatch@5.1.9: 91207d50d68c402b0870e4bcf6e701c5ed32f7ce911083c5a474d2d9054b8d1d
   node-gyp@12.4.0: e52d8804db1e9759e4f07af757e58e949175f296dd9eb19e76ed8f8da47979de
@@ -2992,7 +2993,7 @@ snapshots:
   '@electron/asar@3.4.1':
     dependencies:
       commander: 5.1.0
-      glob: 7.2.3
+      glob: 7.2.3(patch_hash=1a3a9d46b4d1d5a968765305e78f77e319b029586bf01f5a34a112a8fb636fdf)
       minimatch: 3.1.5(patch_hash=705181d6ce27255ac9b9769d779e324711acf7c08b1514e9db7d03a986de7465)
 
   '@electron/fuses@1.8.0':
@@ -4368,7 +4369,7 @@ snapshots:
     dependencies:
       resolve-pkg-maps: 1.0.0
 
-  glob@7.2.3:
+  glob@7.2.3(patch_hash=1a3a9d46b4d1d5a968765305e78f77e319b029586bf01f5a34a112a8fb636fdf):
     dependencies:
       fs.realpath: 1.0.0
       inflight: 1.0.6
@@ -4876,7 +4877,7 @@ snapshots:
 
   rimraf@2.6.3:
     dependencies:
-      glob: 7.2.3
+      glob: 7.2.3(patch_hash=1a3a9d46b4d1d5a968765305e78f77e319b029586bf01f5a34a112a8fb636fdf)
 
   roarr@2.15.4:
     dependencies:

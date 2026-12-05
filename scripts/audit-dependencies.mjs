@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ALLOWED_PATHS, BRACE, CROSS_SPAWN_SAFE_VERSION, MINIMATCH_SAFE_VERSION, NODE_GYP_PATCH, NODE_GYP_SOURCE, NODE_GYP_VERSION, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, TAR_SAFE_VERSION, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyManifest, verifyNodeGypSourceHash, verifySourceHashes } from "./audit-minimatch-policy.mjs";
+import { ALLOWED_PATHS, BRACE, CROSS_SPAWN_SAFE_VERSION, GLOB_ALLOWED_PATHS, GLOB_PATCH, GLOB_VERSION, MINIMATCH_SAFE_VERSION, NODE_GYP_PATCH, NODE_GYP_SOURCE, NODE_GYP_VERSION, PATCHES, PICOMATCH_PATCH, PICOMATCH_SOURCE, PICOMATCH_VERSION, SOURCES, TAR_SAFE_VERSION, applyAuditPolicy, auditEnvironment, parseAuditResult, verifyGlobCommonSourceHash, verifyManifest, verifyNodeGypSourceHash, verifySourceHashes } from "./audit-minimatch-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -37,6 +37,18 @@ function resolveConsumer(path) {
   const manifest = from.resolve("minimatch/package.json");
   return { consumer: createRequire(manifest), entrypoint, manifest };
 }
+function resolveGlobConsumer(path) {
+  const [workspace, ...packages] = path.split(">");
+  if (workspace !== "apps__desktop" || packages.at(-1) !== "glob")
+    throw new Error(`Unexpected glob audit dependency: ${path}.`);
+  let from = createRequire(join(root, "apps/desktop/package.json"));
+  for (const name of packages.slice(0, -1))
+    from = createRequire(from.resolve(`${name}/package.json`));
+  return {
+    entrypoint: from.resolve("glob"),
+    manifest: from.resolve("glob/package.json"),
+  };
+}
 function verifyConfiguration() {
   const desktop = createRequire(join(root, "apps/desktop/package.json"));
   const builder = createRequire(desktop.resolve("electron-builder/package.json"));
@@ -47,6 +59,7 @@ function verifyConfiguration() {
     ...Object.fromEntries(Object.keys(PATCHES).map(version => [version, hash(join(root, "patches", `minimatch@${version}.patch`))])),
     nodeGyp: hash(join(root, "patches", `node-gyp@${NODE_GYP_VERSION}.patch`)),
     picomatch: hash(join(root, "patches", "picomatch@4.0.5.patch")),
+    glob: hash(join(root, "patches", `glob@${GLOB_VERSION}.patch`)),
   });
 }
 function verifyPackageVersion(consumer, name, expected) {
@@ -71,6 +84,25 @@ function verifyInstalled() {
     verified.add(version);
   }
   if (Object.keys(PATCHES).some(version => !verified.has(version))) throw new Error("Installed evidence does not cover every retained legacy minimatch backport.");
+  const resolvedGlobPaths = new Set();
+  for (const dependencyPath of GLOB_ALLOWED_PATHS) {
+    const { entrypoint, manifest: packagePath } = resolveGlobConsumer(dependencyPath);
+    const installedVersion = JSON.parse(readFileSync(packagePath, "utf8")).version;
+    const expectedIdentity = `glob@${GLOB_VERSION}_patch_hash=${GLOB_PATCH}`;
+    if (
+      installedVersion !== GLOB_VERSION ||
+      !packagePath.includes(expectedIdentity) ||
+      !entrypoint.includes(expectedIdentity)
+    )
+      throw new Error(`Resolved glob package identity does not match: ${dependencyPath}.`);
+    verifyGlobCommonSourceHash(hash(join(dirname(packagePath), "common.js")));
+    resolvedGlobPaths.add(dependencyPath);
+  }
+  if (
+    resolvedGlobPaths.size !== GLOB_ALLOWED_PATHS.length ||
+    GLOB_ALLOWED_PATHS.some(dependencyPath => !resolvedGlobPaths.has(dependencyPath))
+  )
+    throw new Error("Installed glob evidence does not cover every reviewed audit path.");
   const desktop = createRequire(join(root, "apps/desktop/package.json"));
   const builder = createRequire(desktop.resolve("electron-builder/package.json"));
   const appBuilder = createRequire(builder.resolve("app-builder-lib/package.json"));
@@ -95,7 +127,7 @@ function verifyInstalled() {
   const packagePath = join(root, "node_modules/.pnpm", storeEntry, "node_modules/picomatch/package.json");
   const sourcePath = join(dirname(packagePath), "lib/parse.js");
   if (JSON.parse(readFileSync(packagePath, "utf8")).version !== PICOMATCH_VERSION || !packagePath.includes(`picomatch@${PICOMATCH_VERSION}_patch_hash=${PICOMATCH_PATCH}`) || hash(sourcePath) !== PICOMATCH_SOURCE) throw new Error("Installed picomatch is not the exact reviewed ReDoS backport.");
-  const check = pnpm(["exec", "vitest", "run", "scripts/minimatch-compat.test.mjs", "scripts/picomatch-backport.test.mjs"]);
+  const check = pnpm(["exec", "vitest", "run", "scripts/minimatch-compat.test.mjs", "scripts/picomatch-backport.test.mjs", "scripts/glob-absolute-ignore.test.mjs"]);
   process.stdout.write(check.stdout || "");
   process.stderr.write(check.stderr || "");
   if (check.error || check.status !== 0) throw new Error(`Installed backport regression tests failed: ${check.error?.message || `exit ${check.status}`}.`);
@@ -110,8 +142,8 @@ try {
     verifyConfiguration();
     verifyInstalled();
   });
-  if (accepted.length) console.log(`Reviewed picomatch backport and upstream dependency floors were verified for ${accepted.length} paths.`);
-  else console.log("pnpm audit reported no findings; the picomatch backport and dependency floors were verified.");
+  if (accepted.length) console.log(`Reviewed dependency backports and upstream dependency floors were verified for ${accepted.length} advisory paths.`);
+  else console.log("pnpm audit reported no findings; all dependency backports and upstream floors were verified.");
 } catch (error) {
   console.error(`Dependency audit failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;

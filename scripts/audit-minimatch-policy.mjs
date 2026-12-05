@@ -14,6 +14,20 @@ export const PICOMATCH_VERSION = "4.0.5";
 export const PICOMATCH_AUDIT_PATCHED_VERSIONS = Object.freeze([">=4.0.8"]);
 export const PICOMATCH_PATCH = "10fa83fe269eaf7d53b39a29ddb989be11962f2da5f3728de19341f784d56976";
 export const PICOMATCH_SOURCE = "45742d6ecac83d9dc0a85230c866260d846a1dc8ea462939414f9ab641333129";
+export const GLOB_ADVISORY = "GHSA-c6wh-w8c3-cv3g";
+export const GLOB_VERSION = "7.2.3";
+export const GLOB_PATCH = "1a3a9d46b4d1d5a968765305e78f77e319b029586bf01f5a34a112a8fb636fdf";
+export const GLOB_COMMON_SOURCE = "97fef991403a05e8b75e38714a80cf3a225ab5e4a0d89b878677f4f21430b0ed";
+export const GLOB_ALLOWED_PATHS = Object.freeze([
+  "apps__desktop>electron-builder>app-builder-lib>@electron/asar>glob",
+  "apps__desktop>electron-builder>app-builder-lib>@electron/universal>@electron/asar>glob",
+  "apps__desktop>electron-builder>app-builder-lib>electron-builder-squirrel-windows>electron-winstaller>@electron/asar>glob",
+  "apps__desktop>electron-builder>app-builder-lib>electron-builder-squirrel-windows>electron-winstaller>temp>rimraf>glob",
+  "apps__desktop>electron-builder>dmg-builder>app-builder-lib>@electron/asar>glob",
+  "apps__desktop>electron-builder>dmg-builder>app-builder-lib>@electron/universal>@electron/asar>glob",
+  "apps__desktop>electron-builder>dmg-builder>app-builder-lib>electron-builder-squirrel-windows>electron-winstaller>@electron/asar>glob",
+  "apps__desktop>electron-builder>dmg-builder>app-builder-lib>electron-builder-squirrel-windows>electron-winstaller>temp>rimraf>glob",
+]);
 export const PATCHES = Object.freeze({
   "3.1.5": "705181d6ce27255ac9b9769d779e324711acf7c08b1514e9db7d03a986de7465",
   "5.1.9": "91207d50d68c402b0870e4bcf6e701c5ed32f7ce911083c5a474d2d9054b8d1d",
@@ -84,8 +98,8 @@ function fail(message) {
   throw new Error(message);
 }
 
-// Findings are accepted only for the reviewed picomatch backport. Minimatch,
-// tar, and cross-spawn must resolve to upstream-fixed versions in the lock.
+// Findings are accepted only for reviewed backports. Minimatch, tar, and
+// cross-spawn must resolve to upstream-fixed versions in the lock.
 export function parseAuditResult(result) {
   if (result.error || ![0, 1].includes(result.status) || result.signal)
     fail(
@@ -139,7 +153,15 @@ export function assessAudit(report, now) {
       advisory.severity === "high" &&
       advisory.vulnerable_versions === "<=4.0.7" &&
       PICOMATCH_AUDIT_PATCHED_VERSIONS.includes(advisory.patched_versions);
-    if (!picomatchFinding)
+    const globFinding =
+      key === "1251594" &&
+      advisory.id === 1251594 &&
+      advisory.github_advisory_id === GLOB_ADVISORY &&
+      advisory.module_name === "glob" &&
+      advisory.severity === "moderate" &&
+      advisory.vulnerable_versions === "<=14.0.5" &&
+      advisory.patched_versions === ">=14.0.6";
+    if (!picomatchFinding && !globFinding)
       fail(`Unapproved audit finding: ${advisory.github_advisory_id || key}.`);
     if (!Array.isArray(advisory.findings) || !advisory.findings.length)
       fail("Advisory has no findings.");
@@ -147,7 +169,7 @@ export function assessAudit(report, now) {
     for (const finding of advisory.findings) {
       if (
         !finding ||
-        finding.version !== PICOMATCH_VERSION ||
+        finding.version !== (globFinding ? GLOB_VERSION : PICOMATCH_VERSION) ||
         finding.dev !== true ||
         finding.optional !== false ||
         finding.bundled !== false ||
@@ -156,27 +178,35 @@ export function assessAudit(report, now) {
       )
         fail("Unapproved version or audit dependency flags.");
       for (const path of finding.paths) {
+        if (typeof path !== "string")
+          fail("Unapproved audit dependency path.");
         const workspace = path.split(">", 1)[0];
-        const pathAllowed =
-          typeof path === "string" &&
-          path.endsWith(">picomatch") &&
-          new Set([
-            ".",
-            "apps__cli",
-            "apps__desktop",
-            "packages__agent-core",
-            "packages__logger",
-          ]).has(workspace);
+        const pathAllowed = globFinding
+          ? GLOB_ALLOWED_PATHS.includes(path)
+          : typeof path === "string" &&
+            path.endsWith(">picomatch") &&
+            new Set([
+              ".",
+              "apps__cli",
+              "apps__desktop",
+              "packages__agent-core",
+              "packages__logger",
+            ]).has(workspace);
         if (!pathAllowed || seenPaths.has(path))
           fail(`Unapproved or duplicate dependency path: ${path}.`);
         seenPaths.add(path);
         accepted.push({
           path,
           version: finding.version,
-          module: "picomatch",
+          module: globFinding ? "glob" : "picomatch",
         });
       }
     }
+    if (globFinding && (
+      seenPaths.size !== GLOB_ALLOWED_PATHS.length ||
+      GLOB_ALLOWED_PATHS.some(path => !seenPaths.has(path))
+    ))
+      fail("Glob advisory paths changed; re-review the exact patched consumers.");
   }
   const actual = report.metadata?.vulnerabilities;
   if (
@@ -222,6 +252,18 @@ export function verifyManifest(workspace, lock, patchHashes) {
       legacyPatchCount
   )
     fail("Legacy minimatch patch declaration or lock is incomplete.");
+  const globPatch = `glob@${GLOB_VERSION}`;
+  if (
+    declared[globPatch] !== `patches/${globPatch}.patch` ||
+    locked[globPatch] !== GLOB_PATCH ||
+    patchHashes.glob !== GLOB_PATCH ||
+    !lock.snapshots?.[`${globPatch}(patch_hash=${GLOB_PATCH})`] ||
+    lock.snapshots?.[globPatch] ||
+    Object.keys(declared).filter(key => key.startsWith("glob@")).length !== 1 ||
+    Object.keys(locked).filter(key => key.startsWith("glob@")).length !== 1 ||
+    Object.keys(lock.snapshots || {}).filter(key => key.startsWith("glob@7.")).length !== 1
+  )
+    fail("glob absolute-ignore backport declaration or lock mismatch.");
   const snapshots = Object.keys(lock.snapshots || {}).filter((key) =>
     key.startsWith("minimatch@"),
   );
@@ -293,4 +335,9 @@ export function verifySourceHashes(version, sourceHashes, braceHashes, braceVers
 export function verifyNodeGypSourceHash(sourceHash) {
   if (sourceHash !== NODE_GYP_SOURCE)
     fail("Installed node-gyp source does not match reviewed tar 8 compatibility patch.");
+}
+
+export function verifyGlobCommonSourceHash(sourceHash) {
+  if (sourceHash !== GLOB_COMMON_SOURCE)
+    fail("Installed glob source does not match the reviewed absolute-ignore backport.");
 }

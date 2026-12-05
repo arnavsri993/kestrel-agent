@@ -39,11 +39,15 @@ overrides:
 # https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8
 # Adapt node-gyp's header extraction to tar 8 while its upstream compatible
 # dependency release is pending.
+# Electron ASAR 3 still uses the callback API from glob 7. Backport absolute
+# ignore anchoring for GHSA-c6wh-w8c3-cv3g until Electron packaging retires.
+# https://github.com/advisories/GHSA-c6wh-w8c3-cv3g
 patchedDependencies:
   picomatch@4.0.5: patches/picomatch@4.0.5.patch
   minimatch@3.1.5: patches/minimatch@3.1.5.patch
   minimatch@5.1.9: patches/minimatch@5.1.9.patch
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+  glob@7.2.3: patches/glob@7.2.3.patch
 
 minimumReleaseAgeExclude:
   - better-sqlite3@13.0.1

@@ -1,0 +1,111 @@
+diff --git a/common.js b/common.js
+index 424c46e1dab1be6b6e357b0620d3efbc059ee0b8..869c598521758d321eb2d4d335a41c23ef115b32 100644
+--- a/common.js
++++ b/common.js
+@@ -27,24 +27,56 @@ function setupIgnores (self, options) {
+     self.ignore = [self.ignore]
+ 
+   if (self.ignore.length) {
+-    self.ignore = self.ignore.map(ignoreMap)
++    self.ignore = self.ignore.map(function (pattern) {
++      return ignoreMap(pattern, self.root)
++    })
+   }
+ }
+ 
+ // ignore patterns are always in dot:true mode.
+-function ignoreMap (pattern) {
++function ignoreMap (pattern, root) {
++  var rootRelative = isAbsolute(pattern)
++  var unmatchable = false
++  if (rootRelative) {
++    if (pattern.charAt(0) === '/') {
++      // Absolute ignore patterns are rooted at the configured glob root. Keep
++      // the root path out of the glob string so braces in a directory name are
++      // never interpreted as pattern syntax.
++      pattern = pattern.replace(/^\/+/, '')
++    } else {
++      pattern = path.relative(root, pattern).split(path.sep).join('/')
++    }
++    if (pattern === '..' || pattern.indexOf('../') === 0 || isAbsolute(pattern))
++      unmatchable = true
++  }
++
++  // The configured root has been removed from absolute patterns before
++  // parsing, so brace syntax in the user's remaining pattern stays intact.
++  var matcherOptions = { dot: true }
+   var gmatcher = null
+   if (pattern.slice(-3) === '/**') {
+     var gpattern = pattern.replace(/(\/\*\*)+$/, '')
+-    gmatcher = new Minimatch(gpattern, { dot: true })
++    gmatcher = new Minimatch(gpattern, matcherOptions)
+   }
+ 
+   return {
+-    matcher: new Minimatch(pattern, { dot: true }),
+-    gmatcher: gmatcher
++    matcher: new Minimatch(pattern, matcherOptions),
++    gmatcher: gmatcher,
++    rootRelative: rootRelative,
++    unmatchable: unmatchable
+   }
+ }
+ 
++function ignoreMatchPath (self, item, entry) {
++  if (!item.rootRelative || !isAbsolute(entry))
++    return entry
++
++  var relative = path.relative(self.root, entry).split(path.sep).join('/')
++  if (relative === '..' || relative.indexOf('../') === 0 || isAbsolute(relative))
++    return null
++  return relative
++}
++
+ function setopts (self, pattern, options) {
+   if (!options)
+     options = {}
+@@ -83,8 +116,6 @@ function setopts (self, pattern, options) {
+   self.statCache = options.statCache || Object.create(null)
+   self.symlinks = options.symlinks || Object.create(null)
+ 
+-  setupIgnores(self, options)
+-
+   self.changedCwd = false
+   var cwd = process.cwd()
+   if (!ownProp(options, "cwd"))
+@@ -99,6 +130,8 @@ function setopts (self, pattern, options) {
+   if (process.platform === "win32")
+     self.root = self.root.replace(/\\/g, "/")
+ 
++  setupIgnores(self, options)
++
+   // TODO: is an absolute `cwd` supposed to be resolved against `root`?
+   // e.g. { cwd: '/test', root: __dirname } === path.join(__dirname, '/test')
+   self.cwdAbs = isAbsolute(self.cwd) ? self.cwd : makeAbs(self, self.cwd)
+@@ -224,7 +257,12 @@ function isIgnored (self, path) {
+     return false
+ 
+   return self.ignore.some(function(item) {
+-    return item.matcher.match(path) || !!(item.gmatcher && item.gmatcher.match(path))
++    if (item.unmatchable)
++      return false
++    var matchPath = ignoreMatchPath(self, item, path)
++    if (matchPath === null)
++      return false
++    return item.matcher.match(matchPath) || !!(item.gmatcher && item.gmatcher.match(matchPath))
+   })
+ }
+ 
+@@ -233,6 +271,11 @@ function childrenIgnored (self, path) {
+     return false
+ 
+   return self.ignore.some(function(item) {
+-    return !!(item.gmatcher && item.gmatcher.match(path))
++    if (item.unmatchable)
++      return false
++    var matchPath = ignoreMatchPath(self, item, path)
++    if (matchPath === null)
++      return false
++    return !!(item.gmatcher && item.gmatcher.match(matchPath))
+   })
+ }

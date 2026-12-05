@@ -7,6 +7,11 @@ import {
   ALLOWED_PATHS,
   BRACE,
   CROSS_SPAWN_SAFE_VERSION,
+  GLOB_ADVISORY,
+  GLOB_ALLOWED_PATHS,
+  GLOB_COMMON_SOURCE,
+  GLOB_PATCH,
+  GLOB_VERSION,
   MINIMATCH_SAFE_VERSION,
   NODE_GYP_PATCH,
   NODE_GYP_SOURCE,
@@ -24,6 +29,7 @@ import {
   auditEnvironment,
   parseAuditResult,
   verifyManifest,
+  verifyGlobCommonSourceHash,
   verifyNodeGypSourceHash,
   verifySourceHashes,
 } from "./audit-minimatch-policy.mjs";
@@ -59,6 +65,30 @@ const picomatchReport = (patched = ">=4.0.8", paths = [".>vitest>picomatch"]) =>
     vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 },
   },
 });
+const globReport = (paths = GLOB_ALLOWED_PATHS) => ({
+  advisories: {
+    "1251594": {
+      id: 1251594,
+      github_advisory_id: GLOB_ADVISORY,
+      module_name: "glob",
+      severity: "moderate",
+      vulnerable_versions: "<=14.0.5",
+      patched_versions: ">=14.0.6",
+      findings: [
+        {
+          version: GLOB_VERSION,
+          paths,
+          dev: true,
+          optional: false,
+          bundled: false,
+        },
+      ],
+    },
+  },
+  metadata: {
+    vulnerabilities: { info: 0, low: 0, moderate: 1, high: 0, critical: 0 },
+  },
+});
 
 function manifest() {
   const patchedDependencies = Object.fromEntries(
@@ -80,6 +110,10 @@ function manifest() {
   patchedDependencies[nodeGyp] = `patches/${nodeGyp}.patch`;
   locked[nodeGyp] = NODE_GYP_PATCH;
   snapshots[`${nodeGyp}(patch_hash=${NODE_GYP_PATCH})`] = {};
+  const glob = `glob@${GLOB_VERSION}`;
+  patchedDependencies[glob] = `patches/${glob}.patch`;
+  locked[glob] = GLOB_PATCH;
+  snapshots[`${glob}(patch_hash=${GLOB_PATCH})`] = {};
   snapshots[`minimatch@${MINIMATCH_SAFE_VERSION}`] = {};
   snapshots[`picomatch@${PICOMATCH_VERSION}(patch_hash=${PICOMATCH_PATCH})`] = {};
   patchedDependencies[`picomatch@${PICOMATCH_VERSION}`] =
@@ -98,7 +132,7 @@ function manifest() {
       patchedDependencies,
     },
     { patchedDependencies: locked, packages, snapshots },
-    { ...PATCHES, nodeGyp: NODE_GYP_PATCH, picomatch: PICOMATCH_PATCH },
+    { ...PATCHES, nodeGyp: NODE_GYP_PATCH, picomatch: PICOMATCH_PATCH, glob: GLOB_PATCH },
   ];
 }
 
@@ -118,6 +152,7 @@ describe("dependency audit policy", () => {
     ["minimatch", "GHSA-c859-jr93-m5j4"],
     ["tar", "GHSA-7c32-79xj-j3jp"],
     ["cross-spawn", "GHSA-ghv9-86vm-4v8m"],
+    ["glob", GLOB_ADVISORY],
   ])("rejects unresolved %s findings", (module, advisory) => {
     const report = emptyReport();
     report.advisories["unexpected"] = {
@@ -145,6 +180,21 @@ describe("dependency audit policy", () => {
     expect(() =>
       assessAudit(picomatchReport(">=4.0.8", ["apps__website>runtime>picomatch"]), now),
     ).toThrow(/dependency path/);
+  });
+
+  it("accepts only the patched glob 7 paths with the reviewed absolute-ignore behavior", () => {
+    const report = globReport();
+    const accepted = assessAudit(report, now);
+    expect(accepted).toHaveLength(GLOB_ALLOWED_PATHS.length);
+    expect(accepted.every(item => item.module === "glob" && item.version === GLOB_VERSION)).toBe(true);
+    expect(() => assessAudit(globReport(GLOB_ALLOWED_PATHS.slice(1)), now)).toThrow(/paths changed/);
+    expect(() => assessAudit(globReport(["apps__desktop>unknown>glob", ...GLOB_ALLOWED_PATHS.slice(1)]), now)).toThrow(/dependency path/);
+    const changedVersion = globReport();
+    changedVersion.advisories["1251594"].findings[0].version = "14.0.5";
+    expect(() => assessAudit(changedVersion, now)).toThrow(/version or audit dependency flags/);
+    const changedSeverity = globReport();
+    changedSeverity.advisories["1251594"].severity = "high";
+    expect(() => assessAudit(changedSeverity, now)).toThrow(/Unapproved audit finding/);
   });
 
   it("fails closed on audit transport, malformed JSON and exit inconsistencies", () => {
@@ -214,8 +264,14 @@ describe("dependency audit policy", () => {
       ([workspace]) => {
         delete workspace.patchedDependencies["minimatch@3.1.5"];
       },
+      ([workspace]) => {
+        delete workspace.patchedDependencies[`glob@${GLOB_VERSION}`];
+      },
       ([, lock]) => {
         lock.patchedDependencies["minimatch@5.1.9"] = "bad";
+      },
+      ([, lock]) => {
+        lock.patchedDependencies[`glob@${GLOB_VERSION}`] = "bad";
       },
       ([, lock]) => {
         lock.snapshots["minimatch@10.2.5"] = {};
@@ -229,8 +285,14 @@ describe("dependency audit policy", () => {
       ([, lock]) => {
         lock.snapshots["minimatch@3.1.5"] = {};
       },
+      ([, lock]) => {
+        delete lock.snapshots[`glob@${GLOB_VERSION}(patch_hash=${GLOB_PATCH})`];
+      },
       ([, , hashes]) => {
         hashes.picomatch = "bad";
+      },
+      ([, , hashes]) => {
+        hashes.glob = "bad";
       },
       ]) {
       const args = manifest();
@@ -263,6 +325,11 @@ describe("dependency audit policy", () => {
   it("requires the exact installed node-gyp tar 8 compatibility source", () => {
     expect(() => verifyNodeGypSourceHash(NODE_GYP_SOURCE)).not.toThrow();
     expect(() => verifyNodeGypSourceHash("changed source")).toThrow(/node-gyp source/);
+  });
+
+  it("requires the exact reviewed glob source hash", () => {
+    expect(() => verifyGlobCommonSourceHash(GLOB_COMMON_SOURCE)).not.toThrow();
+    expect(() => verifyGlobCommonSourceHash("changed source")).toThrow(/glob source/);
   });
 
   it("rejects entrypoint redirection in each retained legacy minimatch manifest", () => {
