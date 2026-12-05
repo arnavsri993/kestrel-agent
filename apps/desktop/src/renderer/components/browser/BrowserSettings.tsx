@@ -235,6 +235,15 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [navigationError, setNavigationError] = useState("");
   const [retryingLoad, setRetryingLoad] = useState(false);
+  const [extensionUrlInput, setExtensionUrlInput] = useState("");
+  const [extensionLoading, setExtensionLoading] = useState(false);
+  const [extensions, setExtensions] = useState<InstalledExtension[]>([]);
+  const [extensionInspection, setExtensionInspection] =
+    useState<ChromeWebStoreExtensionInspection | null>(null);
+  const [extensionMessage, setExtensionMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
   const backgroundInputRef = useRef<HTMLInputElement | null>(null);
   const persist = async (next: Partial<UserBrowserSettings>) => {
     setBackgroundError("");
@@ -264,6 +273,68 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
     setNavigationError("");
     try { await browser.createTab(url); }
     catch (cause) { setNavigationError(errorText(cause, "Browser settings could not be opened.")); }
+  };
+  useEffect(() => {
+    if (!sectionIs(section, "browser-extensions")) return;
+    let cancelled = false;
+    void window.kestrel.request({ type: "browser-list-extensions" }).then((response) => {
+      if (cancelled) return;
+      if (response.ok && "extensions" in response) setExtensions(response.extensions);
+      else setExtensionMessage({
+        type: "error",
+        text: browserExtensionOperationErrorMessage(new Error(
+          "error" in response ? String(response.error) : "Kestrel could not read the installed extensions.",
+        )),
+      });
+    }).catch((cause) => {
+      if (!cancelled) setExtensionMessage({
+        type: "error",
+        text: browserExtensionOperationErrorMessage(cause),
+      });
+    });
+    return () => { cancelled = true; };
+  }, [section]);
+  const handleInspectNativeExtension = async (urlOrId = extensionUrlInput.trim()) => {
+    if (!urlOrId) return;
+    setExtensionLoading(true);
+    setExtensionMessage(null);
+    try {
+      const response = await window.kestrel.request({
+        type: "browser-inspect-extension-url",
+        urlOrId,
+      });
+      if (response.ok && "extensionInspection" in response) {
+        setExtensionInspection(response.extensionInspection);
+      } else {
+        setExtensionMessage({
+          type: "error",
+          text: chromeWebStoreInstallErrorMessage(new Error(
+            "error" in response ? String(response.error) : "Kestrel could not review this Store package.",
+          )),
+        });
+      }
+    } catch (cause) {
+      setExtensionMessage({ type: "error", text: chromeWebStoreInstallErrorMessage(cause) });
+    } finally {
+      setExtensionLoading(false);
+    }
+  };
+  const handleInstallNativeExtension = async (inspectionId: string) => {
+    const response = await window.kestrel.request({
+      type: "browser-install-extension-url",
+      inspectionId,
+    });
+    if (!response.ok || !("extension" in response)) {
+      throw new Error("error" in response ? String(response.error) : "Kestrel could not install this reviewed extension.");
+    }
+    setExtensions((current) => {
+      const existing = current.some((item) => item.id === response.extension.id);
+      return existing
+        ? current.map((item) => item.id === response.extension.id ? response.extension : item)
+        : [...current, response.extension];
+    });
+    setExtensionInspection(null);
+    setExtensionMessage({ type: "success", text: `${response.extension.name} is installed.` });
   };
   return <div className="browser-settings-wrapper" data-settings-section={section}>
     {section === "browser" && <header className="browser-settings-intro"><h2>Browser</h2></header>}
@@ -389,11 +460,42 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
         <header className="settings-panel-header"><h2>{panel.title}</h2></header>
         {panel.section === "browser-reset"
           ? <p>Manage saved pages and browsing data.</p>
-          : <p>Open browser settings to view and change these preferences.</p>}
+          : panel.section === "browser-extensions"
+            ? <p>Paste a Chrome Web Store URL or extension ID. Kestrel verifies the signed package and checks compatibility before you approve installation.</p>
+            : <p>Open browser settings to view and change these preferences.</p>}
         {panel.section === "browser-reset" && <NativeBookmarkTransfer browser={browser} />}
         {panel.section === "browser-reset" && <NativeHistoryTransfer browser={browser} />}
         {panel.section === "browser-reset" && <NativeHomeSettingsTransfer browser={browser} />}
-        {panel.section === "browser-extensions" && <p><a href="https://chromewebstore.google.com/" onClick={(event) => { event.preventDefault(); void open("https://chromewebstore.google.com/"); }}>Browse Chrome Web Store</a></p>}
+        {panel.section === "browser-extensions" && <>
+          {extensionMessage && <div className={`extension-alert ${extensionMessage.type}`} role={extensionMessage.type === "error" ? "alert" : "status"}>
+            <span>{extensionMessage.text}</span>
+            <button type="button" className="quiet-link" onClick={() => setExtensionMessage(null)}>Dismiss</button>
+          </div>}
+          <form className="extension-install-bar" aria-busy={extensionLoading} onSubmit={(event) => { event.preventDefault(); void handleInspectNativeExtension(); }}>
+            <label className="sr-only" htmlFor="native-chrome-web-store-url">Chrome Web Store URL or extension ID</label>
+            <input
+              id="native-chrome-web-store-url"
+              type="text"
+              className="ui-input extension-url-input"
+              placeholder="Paste Chrome Web Store URL or Extension ID"
+              value={extensionUrlInput}
+              onChange={(event) => setExtensionUrlInput(event.target.value)}
+              disabled={extensionLoading}
+              aria-describedby="native-chrome-web-store-help"
+            />
+            <button type="submit" className="button primary" disabled={extensionLoading || !extensionUrlInput.trim()}>
+              {extensionLoading ? "Reviewing…" : "Review from Web Store"}
+            </button>
+          </form>
+          <p id="native-chrome-web-store-help" className="honest-status">Kestrel downloads the signed Store package and displays its declared access before installation.</p>
+          <p><a href="https://chromewebstore.google.com/" onClick={(event) => { event.preventDefault(); void open("https://chromewebstore.google.com/"); }}>Browse Chrome Web Store</a></p>
+          <section aria-label="Installed browser extensions">
+            <h3>Installed extensions ({extensions.length})</h3>
+            {extensions.length === 0 ? <p>No browser extensions installed yet.</p> : <ul>
+              {extensions.map((extension) => <li key={extension.id}><strong>{extension.name}</strong> <span>v{extension.version}</span></li>)}
+            </ul>}
+          </section>
+        </>}
         {panel.section === "browser-privacy" && <div className="setting-row browser-setting-row" id="setting-browser-page-context">
           <div className="browser-setting-copy"><strong>Use current page context with agent</strong><p>Kestrel uses the page only when you ask.</p></div>
           <button type="button" className={`switch ${contextEnabled ? "on" : ""}`} role="switch" aria-label="Use current page context with agent" aria-checked={contextEnabled} onClick={onToggleContext}><span /></button>
@@ -404,6 +506,12 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
         </div>)}
       </section>
     ))}
+    {extensionInspection && <ExtensionCompatibilityDialog
+      inspection={extensionInspection}
+      installedVersion={extensions.find((extension) => extension.id === extensionInspection.id)?.version}
+      onCancel={() => setExtensionInspection(null)}
+      onInstall={handleInstallNativeExtension}
+    />}
   </div>;
 }
 
@@ -1872,7 +1980,7 @@ function LegacyBrowserSettings({
               <Icon name="extensions" /> Web extensions and add-ons
             </h2>
             <p>
-              {nativeChromiumSurface ? "Install from Chrome Web Store and review access in the browser’s permission prompt." : "Only verified store packages or explicitly enabled development packages are loaded."}
+              Review signed Chrome Web Store packages before installation. Kestrel shows declared access and compatibility.
             </p>
           </header>
           {extensionMessage && (
@@ -1890,7 +1998,7 @@ function LegacyBrowserSettings({
               </button>
             </div>
           )}
-          {!nativeChromiumSurface && <div className="extension-install-bar">
+          <div className="extension-install-bar">
             <input
               type="text"
               placeholder="Paste Chrome Web Store URL or Extension ID"
@@ -1913,7 +2021,7 @@ function LegacyBrowserSettings({
             >
               {extensionLoading ? "Reviewing…" : "Review from Web Store"}
             </button>
-          </div>}
+          </div>
           <div className="extension-actions-row">
             <a
               href="https://chromewebstore.google.com"

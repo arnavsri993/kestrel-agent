@@ -73,7 +73,7 @@ export async function validateVaultCanaryCandidate(supplied, { root } = {}) {
   frameworkSha256 = hash.digest("hex");
  } finally { await file.close(); }
  if (frameworkSha256 !== metadata.frameworkSha256) throw Error("Candidate framework does not match its build record.");
- const symbols = execFileSync("/usr/bin/nm", ["-gU", framework], { encoding: "utf8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
+ const symbols = execFileSync("/usr/bin/nm", ["-gU", framework], { encoding: "utf8", timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
  const exports = new Set([...symbols.matchAll(/^\s*[a-fA-F0-9]+\s+T\s+(\S+)\s*$/gm)].map(match => match[1]));
  for (const name of ["_cef_kestrel_vault_api_version", "_cef_kestrel_vault_configure"])
   if (!exports.has(name)) throw Error("Candidate is missing an actual vault-engine API export.");

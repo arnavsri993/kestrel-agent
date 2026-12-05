@@ -72,9 +72,9 @@ const {UserBrowserStateSchema}=await tsImport('../packages/shared-types/src/cont
 const {isChromeWebStoreUrl}=await tsImport('../packages/shared-types/src/chrome-web-store.ts',import.meta.url);
 const lifecycle=process.env.KESTREL_TEST_NATIVE_WINDOW_LIFECYCLE==='1';
 const providers=process.env.KESTREL_TEST_NATIVE_PROVIDERS==='1';
-const formatter='bcjindcccaagfpapjjmafapmmgkkhgoa';
-// JSON Formatter is a content-only MV3 extension. Use the official uBO Lite
-// Store package for the separate background-worker and action-popup probes.
+const formatter='abajclegnhjlfheolalnedcldemagkmc';
+// JSON Formatter exercises a real MV3 content script. Use the official uBO
+// Lite Store package for separate background-worker and action-popup probes.
 const actionExtension='ddkjiahejlhfcafbddmgiahcphecmpfh';
 receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[]};
 const jsonFixture={source:'kestrel-native-canary',nested:{installedExtensionRuns:true},values:[1,2,3]};
@@ -278,10 +278,12 @@ try{
   const url=`http://127.0.0.1:${server.address().port}/formatter.json`;
   const created=await home.evaluate(url=>window.kestrel.request({type:'browser-create-tab',input:url}),url);assert.equal(created.ok,true,created.error);
   const page=await createdPage(candidate=>candidate===url);
-  // JSON Formatter explicitly exports the parsed value into the page. Native
+  // Verify the Store content script transformed the real JSON response;
   // Chromium's built-in JSON viewer does not supply this extension behavior.
-  await page.waitForFunction(()=>window.json?.source==='kestrel-native-canary',{},{timeout:15_000});
-  assert.deepEqual(await page.evaluate(()=>window.json),jsonFixture);
+  await page.waitForFunction(()=>document.querySelector('.jf-page-app h1')?.textContent==='JSON Formatter',{},{timeout:15_000});
+  const formatted=await page.locator('.jf-page-content').innerText();
+  assert.match(formatted,/kestrel-native-canary/);
+  assert.match(formatted,/installedExtensionRuns/);
   assert.equal(await page.evaluate(()=>typeof window.kestrel),'undefined');
   await page.screenshot({path:join(evidence,phase+'.png')});
   await page.close();
@@ -461,7 +463,7 @@ try{
  await settings.getByRole('tab',{name:'Browser',exact:true}).click();
  await settings.getByRole('combobox',{name:'Browser settings section',exact:true}).selectOption('browser-extensions');
  await settings.locator('[data-settings-panel="browser-extensions"]').waitFor();
- assert.equal(await settings.getByRole('button',{name:'Review from Web Store',exact:true}).count(),0);
+ assert.equal(await settings.getByRole('button',{name:'Review from Web Store',exact:true}).count(),1);
  await settings.screenshot({path:join(evidence,'extensions-settings.png')});
  receipt.phases.push({phase:'native-ui-core-and-tabs',passed:true,rendererErrors:errors});assert.deepEqual(errors,[]);
  if(lifecycle){
@@ -513,7 +515,6 @@ try{
   assert.equal(storeTabs.length,1,'One Store activation must create exactly one Store tab.');
   const selectedStore=await home.evaluate(tabId=>window.kestrel.request({type:'browser-select-tab',tabId}),storeTabs[0].id);assert(selectedStore.ok,selectedStore.error);
   await listing.goto(`https://chromewebstore.google.com/detail/json-formatter/${formatter}`,{waitUntil:'domcontentloaded'});
-  await listing.getByRole('button',{name:'Add to Chrome',exact:true}).waitFor();
   const session=await browser.newBrowserCDPSession();
   let panel;
   for(let i=0;i<100;i++){panel=(await session.send('Target.getTargets')).targetInfos.find(t=>t.url.includes('/index.html?surface=panel'));if(panel)break;await delay(100);}
@@ -525,11 +526,21 @@ try{
   assert.equal(new Set(windowIds).size,1,'Home, Settings and Store must share one native browser window.');
   assert.equal(await listing.evaluate(()=>typeof window.kestrel),'undefined');
   await listing.screenshot({path:join(evidence,'store.png')});
-  await writeFile(join(evidence,'live-profile.txt'),profile);
-  await writeFile(join(evidence,'receipt.json'),JSON.stringify({...receipt,awaitingNativeInstall:true,windowIds,panelTarget:panel.targetId},null,2));
-  const recommendation=listing.getByRole('button',{name:'No thanks',exact:true});if(await recommendation.isVisible())await recommendation.click();
-  await listing.getByRole('button',{name:'Add to Chrome',exact:true}).click();
-  console.log('OWNED_CHROMIUM_STORE_READY: native JSON Formatter install prompt can now be exercised in the visible candidate.');
+  await settings.bringToFront();
+  const storeReviewButton=settings.getByRole('button',{name:'Review from Web Store',exact:true});
+  await settings.getByPlaceholder('Paste Chrome Web Store URL or Extension ID').fill(formatter);
+  await storeReviewButton.click();
+  const storeReview=settings.getByRole('dialog',{name:'Review extension',exact:true});
+  await storeReview.waitFor({timeout:60_000});
+  await storeReview.getByText('Verified Chrome Web Store package',{exact:true}).waitFor();
+  await settings.screenshot({path:join(evidence,'store-install-review.png')});
+  await storeReview.getByRole('button',{name:'Cancel',exact:true}).focus();
+  await settings.keyboard.press('Escape');
+  await storeReview.waitFor({state:'hidden'});
+  assert.equal(await storeReviewButton.evaluate(button=>document.activeElement===button),true,'Escape must close Store review and return focus to its trigger.');
+  await storeReviewButton.click();
+  await storeReview.waitFor({timeout:60_000});
+  await storeReview.getByRole('button',{name:'Install reviewed extension',exact:true}).click();
   let installed;
   for(let i=0;i<6000;i++){const result=await home.evaluate(()=>window.kestrel.request({type:'browser-list-extensions'}));installed=result.extensions?.find(item=>item.id===formatter&&item.enabled);if(installed)break;assert.equal(child.exitCode,null,output);await delay(100);}
   assert(installed,'Native Store installation was not observed.');
@@ -541,10 +552,14 @@ try{
   const actionListingState=await home.evaluate(()=>window.kestrel.request({type:'browser-get-state'}));
   const actionListingTab=actionListingState.browserState.tabs.find(tab=>tab.url.includes(actionExtension));assert(actionListingTab);
   const actionSelected=await home.evaluate(tabId=>window.kestrel.request({type:'browser-select-tab',tabId}),actionListingTab.id);assert(actionSelected.ok,actionSelected.error);
-  await actionListing.getByRole('button',{name:'Add to Chrome',exact:true}).waitFor();
-  await actionListing.getByRole('button',{name:'Add to Chrome',exact:true}).click();
-  await writeFile(join(evidence,'receipt.json'),JSON.stringify({...receipt,awaitingNativeInstall:true,awaitingExtensionId:actionExtension},null,2));
-  console.log('OWNED_CHROMIUM_ACTION_EXTENSION_READY: native uBlock Origin Lite install prompt can now be exercised in the visible candidate.');
+  await settings.bringToFront();
+  await settings.getByPlaceholder('Paste Chrome Web Store URL or Extension ID').fill(actionExtension);
+  await settings.getByRole('button',{name:'Review from Web Store',exact:true}).click();
+  const actionReview=settings.getByRole('dialog',{name:'Review extension',exact:true});
+  await actionReview.waitFor({timeout:60_000});
+  await actionReview.getByText('Verified Chrome Web Store package',{exact:true}).waitFor();
+  await settings.screenshot({path:join(evidence,'action-extension-review.png')});
+  await actionReview.getByRole('button',{name:'Install reviewed extension',exact:true}).click();
   let actionInstalled;
   for(let i=0;i<6000;i++){const result=await home.evaluate(()=>window.kestrel.request({type:'browser-list-extensions'}));actionInstalled=result.extensions?.find(item=>item.id===actionExtension&&item.enabled);if(actionInstalled)break;assert.equal(child.exitCode,null,output);await delay(100);}
   assert(actionInstalled,'Official action-extension Store installation was not observed.');

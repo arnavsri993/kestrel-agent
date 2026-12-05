@@ -352,9 +352,14 @@ export function BrowserWorkspace({
     !organizeTabsPresent &&
     !bookmarkDialogPresent &&
     !extensionCompatibilityDialogPresent;
+  // The Electron browser overlay reviews the signed package, not the Store
+  // page's rendered content, so it remains available if that page fails.
   const showChromeWebStoreInstall = Boolean(
-    nativePageEligible &&
+    !nativeChromiumSurface &&
       activeTab?.url &&
+      !activeTab.blockedNavigation &&
+      !activeAppPage &&
+      !activeFilePage &&
       parseChromeWebStoreListingUrl(activeTab.url),
   );
 	const activeChromeWebStoreExtensionId = activeTab?.url

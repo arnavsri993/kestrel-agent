@@ -7,11 +7,15 @@ from a private first-party MV3 extension. The agent companion uses Chromium's
 side panel. There is no AppKit window reparenting, clipped duplicate shell, or
 Electron process in this path.
 
-## Current Store and app status — 2026-12-04
+## Current Store and app status — 2026-12-05
 
 The official [uBlock Origin Lite listing](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) reports version `2026.1127.1828`, updated December 1. The older retained generated Store checkpoints no longer have their temporary profile directories, so they cannot be resumed for a version-upgrade check.
 
 A fresh disposable native candidate using CEF `156.0.15+gcf671c0+chromium-156.0.8078.80` (framework SHA256 `4c6ddd65520cb38bca9f755d329e76cfab5bd2553b3cd4e9e1b68a33393f8e98`) passed ten generated production-vault desktop smoke phases and exited cleanly. The Chrome Web Store then displayed “Item not available” and required sign-in before installation could begin. No Store extension was installed and no update query ran, so this is not Store parity or upgrade acceptance. The failed-run receipt is retained in `.tmp/native-store-current-dec04/`; its generated isolated profile remains at `/private/var/folders/l5/d0z3k_ys6k1438bnft2gqy880000gn/T/kestrel-chromium-desktop-canary-1RElQx`.
+
+The native Browser Settings extension section now offers a Kestrel-managed review and install flow. Kestrel fetches a signed package from the public Chrome Web Store update endpoint and presents declared access and compatibility in the existing approval dialog; the Store page itself still asks for sign-in. A read-only endpoint check returned the official JSON Formatter CRX3 package, and its header and manifest were inspected. This does not prove an in-app install.
+
+The rebuilt candidate at `.tmp/native-chromium-store-flow-current-dec04/Kestrel.app` is bound to candidate digest `efa7fbb276d9030c986553bfbea619ffa2835e3ed51c159fb9c27aad42acfa00`. Its fresh generated-vault smoke completed nine phases, then stopped before Store review because the executable-launched window stayed behind ChatGPT (`activation=0`, `windowFocused=false`). The run is retained in `.tmp/native-store-flow-native-settings-dec05-retry/`; its isolated profile remains at `/private/var/folders/l5/d0z3k_ys6k1438bnft2gqy880000gn/T/kestrel-chromium-desktop-canary-TlFqkT`. This host has no Developer ID signing identity, so visible native Store acceptance remains unverified.
 
 The canonical `/Applications/Kestrel.app` remains the existing Electron installation. It and its profile were not used or changed during this candidate run.
 
