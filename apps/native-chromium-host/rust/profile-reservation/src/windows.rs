@@ -210,6 +210,19 @@ fn trusted_sid(
     }
 }
 
+fn trusted_owner_sid(
+    sid: windows_sys::Win32::Security::PSID,
+    user: windows_sys::Win32::Security::PSID,
+) -> bool {
+    !sid.is_null()
+        && !user.is_null()
+        && unsafe {
+            EqualSid(sid, user) != 0
+                || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+                || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+        }
+}
+
 fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     let mut owner = null_mut();
     let mut dacl = null_mut();
@@ -255,7 +268,7 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     let mut safe = descriptor_valid
         && !owner.is_null()
         && !user.is_null()
-        && unsafe { EqualSid(owner, user) != 0 }
+        && trusted_owner_sid(owner, user)
         && dacl_present != 0
         && !descriptor_dacl.is_null();
 
@@ -263,7 +276,7 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     if !safe {
         eprintln!(
             "ACL rejected before ACE scan: descriptor_valid={descriptor_valid}, owner_matches={}, dacl_present={dacl_present}, dacl_is_null={}",
-            !owner.is_null() && !user.is_null() && unsafe { EqualSid(owner, user) != 0 },
+            trusted_owner_sid(owner, user),
             descriptor_dacl.is_null(),
         );
     }

@@ -107,8 +107,9 @@ message-loop control, and shutdown. The lifecycle crate keeps CEF structs opaque
 and calls only pointer-based C API functions through the existing pinned CEF
 wrapper archive. Profile reservation runs in Rust on Unix and Windows. Unix
 enforces private owner-only directories and a nonblocking OS file lock. Windows
-checks the current owner, rejects broad DACL grants, and uses a nonblocking
-exclusive file-range lock. Both implementations validate the private profile
+allows ownership by the current user, LocalSystem, or built-in Administrators,
+rejects broad DACL grants, and uses a nonblocking exclusive file-range lock.
+Both implementations validate the private profile
 before and after acquiring the fence, then compare the parent and lock paths
 with the identities held by the reservation. The fence belongs to the
 canonical profile path: replacing its directory keeps the path reserved, while
