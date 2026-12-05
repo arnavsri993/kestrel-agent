@@ -102,14 +102,18 @@ Kestrel renderer reaches the host through a local-only CEF bridge, and user
 browser tabs run as sibling native `CefBrowserView`s in the same window.
 
 The CEF host calls Rust static libraries for HTTP/HTTPS external URL policy,
-browser startup policy, and CEF process initialization, message-loop control,
-and shutdown. The lifecycle crate keeps CEF structs opaque and calls only
-pointer-based C API functions through the existing pinned CEF wrapper archive.
-Its C++ header statically checks every lifecycle prototype against the pinned
-CEF headers, while a narrow C++ adapter translates Kestrel's C++ `CefApp`
-callbacks into CEF's C callback object. The app host and its Objective-C++
-window integration remain macOS-only, so this lifecycle slice does not
-establish cross-platform desktop support.
+browser startup policy, profile reservation, and CEF process initialization,
+message-loop control, and shutdown. The lifecycle crate keeps CEF structs opaque
+and calls only pointer-based C API functions through the existing pinned CEF
+wrapper archive. Profile reservation now runs in Rust on Unix and retains its
+owner-only directory checks, symlink and replacement detection, and nonblocking
+OS file lock. The C++ reservation class is a small RAII adapter around that Rust
+handle. The Rust crate builds on Windows, but its reservation API fails closed
+there because a Windows profile reservation implementation is not in place. A
+narrow C++ adapter still translates Kestrel's C++ `CefApp` callbacks into the
+CEF C callback object. The
+app host and its Objective-C++ window integration remain macOS-only, so these
+Rust components do not establish cross-platform desktop support.
 
 Use the native lane directly during development:
 
@@ -121,8 +125,8 @@ corepack pnpm test:native-chromium-core-relay
 ```
 
 Building the native host also requires the stable Rust toolchain and Cargo for
-the external URL policy static library. CI installs this toolchain before its
-macOS native-host checks.
+the external URL, startup, CEF lifecycle, and profile reservation static
+libraries. CI installs this toolchain before its macOS native-host checks.
 
 The foreground launcher builds the app into `.tmp`. By default it gives it one
 newly-created temporary profile, starts an ephemeral Core, and removes only
@@ -159,13 +163,15 @@ boundaries have been exercised.
 
 The current native product candidate remains a macOS C++/Objective-C++ host.
 The repository now has locked Rust crates for external URL policy, Chromium
-startup policy, and CEF lifecycle entrypoints. The Rust lifecycle crate is
-compiled into the macOS CEF host and helper, and CI builds its pointer-only
-CEF lifecycle ABI crate on Linux and Windows. The C++ adapter still owns CEF
-callback objects and converts `CefApp` to the C API; Objective-C++ still owns
-macOS windows and process integration. This moves actual CEF lifecycle calls
-into Rust but does not yet replace the host process or complete the Electron
-retirement.
+startup policy, profile reservation, and CEF lifecycle entrypoints. The Rust
+lifecycle and profile reservation crates are compiled into the macOS CEF host;
+CI tests the Unix implementation on Linux and checks the crate's Windows build.
+The profile reservation implementation is Unix-only and deliberately fails
+closed on Windows until its directory and file-lock security rules have a
+native implementation. The C++ adapter still owns CEF callback objects and
+converts `CefApp` to the C API; Objective-C++ still owns macOS windows and process
+integration. This moves more shared host behavior into Rust but does not yet
+replace the host process or complete the Electron retirement.
 
 The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists

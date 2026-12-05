@@ -16,6 +16,7 @@ import { sealPackagedVaultRecord } from "./native-vault-bundle-record.mjs";
 import { selectNativeVaultRuntime } from "./native-vault-runtime-selection.mjs";
 import { nativeUpdateConfigForBuild, nativeUpdateInfoPlistEntries } from "./native-app-update-config.mjs";
 import { prepareSparkle } from "./prepare-sparkle-native.mjs";
+import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temporaryRoot = join(root, ".tmp");
@@ -338,6 +339,9 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
 		const rustCefLifecycle = join(rustCefLifecycleTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_chromium_cef_lifecycle.a");
 		if (!existsSync(rustCefLifecycle)) throw new Error("The Rust CEF lifecycle static library was not produced.");
+		const rustProfileReservation = buildNativeProfileReservation({
+			targetDir: join(temporaryRoot, "native-profile-reservation-target"),
+		});
 		await buildNativeVaultTools({ macos: join(paths.app, "Contents/MacOS"), cryptoObject: vaultCrypto, identity: signingIdentity });
 		run(compiler, [
 			...compileFlags,
@@ -369,6 +373,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(nativeHostRoot, "src", "kestrel_legacy_keychain.mm"),
 			join(nativeHostRoot, "src", "kestrel_durable_browser_library.cc"),
 			join(nativeHostRoot, "src", "kestrel_chromium_app.cc"),
+			rustProfileReservation,
 			"-o",
 			paths.executable,
 			...linkFlags,

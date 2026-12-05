@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
+import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
 
 describe.skipIf(process.platform !== "darwin")("native Core data profile selection", () => {
 	let temporary, executable;
@@ -20,13 +21,14 @@ describe.skipIf(process.platform !== "darwin")("native Core data profile selecti
 		const fakeNode = join(nodeDirectory, "node");
 		writeFileSync(fakeNode, "#!/bin/sh\nparent=$PPID\nsleeper=\ntrap 'if [ -n \"$sleeper\" ]; then kill \"$sleeper\" 2>/dev/null; wait \"$sleeper\" 2>/dev/null; fi; exit 0' TERM INT HUP\ni=0\nwhile [ \"$i\" -lt 80 ] && kill -0 \"$parent\" 2>/dev/null; do\n  /bin/sleep 0.1 & sleeper=$!\n  wait \"$sleeper\"\n  sleeper=\n  i=$((i+1))\ndone\nexit 0\n", { mode: 0o700 }); chmodSync(fakeNode, 0o700);
 		const crypto = compileNativeLocalVaultCrypto(join(temporary, "vault.o"));
+		const rustReservation = buildNativeProfileReservation({ targetDir: join(temporary, "rust-target"), stdio: "pipe" });
 		const sdk = execFileSync("/usr/bin/xcrun", ["--show-sdk-path"], { encoding: "utf8", timeout: 5000 }).trim();
 		execFileSync("/usr/bin/xcrun", ["clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-mmacosx-version-min=13.0", "-isysroot", sdk,
 			"-I", join(repository, "apps/native-chromium-host/src"),
 			crypto, ...nativeLocalVaultLinkFlags(),
 			... ["kestrel_local_vault.mm", "kestrel_local_vault_crypto_process.mm"].map(file => join(repository, "apps/native-chromium-host/src", file)),
 				... ["kestrel_native_core_keychain.mm", "kestrel_native_prepared_profiles.mm", "kestrel_profile_reservation.cc", "kestrel_legacy_core_key.cc", "kestrel_legacy_keychain.mm"].map(file => join(repository, "apps/native-chromium-host/src", file)),
-			join(repository, "apps/native-chromium-host/tests/profile_selection_fixture.mm"), "-framework", "Foundation", "-framework", "AppKit", "-framework", "Security", "-framework", "LocalAuthentication", "-o", executable], { timeout: 30000, stdio: "pipe" });
+			join(repository, "apps/native-chromium-host/tests/profile_selection_fixture.mm"), rustReservation, "-framework", "Foundation", "-framework", "AppKit", "-framework", "Security", "-framework", "LocalAuthentication", "-o", executable], { timeout: 30000, stdio: "pipe" });
 	// Allow the complete bounded cold build: Swift (60s), target info (10s),
 	// SDK lookup (5s), and C++/link (30s), plus fixture setup. Individual
 	// subprocess deadlines still fail a hung compiler before this hook expires.

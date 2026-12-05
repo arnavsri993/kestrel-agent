@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
 
 describe.skipIf(process.platform !== "darwin")("native external profile reservation", () => {
  let temporary, executable;
@@ -13,10 +14,11 @@ describe.skipIf(process.platform !== "darwin")("native external profile reservat
   temporary = realpathSync(mkdtempSync(join(tmpdir(), "kestrel-profile-reservation-")));
   const sdk = execFileSync("/usr/bin/xcrun", ["--show-sdk-path"], { encoding: "utf8", timeout: 5_000 }).trim();
   const compiler = execFileSync("/usr/bin/xcrun", ["--find", "clang++"], { encoding: "utf8", timeout: 5_000 }).trim();
+  const rustReservation = buildNativeProfileReservation({ targetDir: join(temporary, "rust-target"), stdio: "pipe" });
   executable = join(temporary, "fixture");
   execFileSync(compiler, ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-mmacosx-version-min=13.0", "-isysroot", sdk,
    "-I", join(repository, "apps/native-chromium-host/src"), join(repository, "apps/native-chromium-host/src/kestrel_profile_reservation.cc"),
-   join(repository, "apps/native-chromium-host/tests/native_profile_reservation_fixture.cc"), "-o", executable], { timeout: 30_000, stdio: "pipe" });
+   join(repository, "apps/native-chromium-host/tests/native_profile_reservation_fixture.cc"), rustReservation, "-o", executable], { timeout: 30_000, stdio: "pipe" });
  }, 45_000);
  afterAll(() => { if (temporary) rmSync(temporary, { recursive: true, force: true }); });
  function run(scenario) {

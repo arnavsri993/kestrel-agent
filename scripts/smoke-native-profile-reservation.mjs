@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { candidateDigest } from "./native-retirement-evidence.mjs";
 import { markDisposableNativeTestProfile } from "./native-test-profile.mjs";
+import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
 
 assert(process.env.KESTREL_NATIVE_TEST_APP, "Select an exact disposable native candidate.");
 assert(process.env.KESTREL_NATIVE_PROFILE_RESERVATION_EVIDENCE, "Select a fresh evidence directory.");
@@ -73,9 +74,10 @@ try {
  await mkdir(profile, { mode: 0o700 }); await markDisposableNativeTestProfile(profile);
  const sdk = execFileSync("/usr/bin/xcrun", ["--show-sdk-path"], { encoding: "utf8", timeout: 5_000 }).trim();
  const compiler = execFileSync("/usr/bin/xcrun", ["--find", "clang++"], { encoding: "utf8", timeout: 5_000 }).trim();
+ const rustReservation = buildNativeProfileReservation({ targetDir: join(temporary, "rust-target"), stdio: "pipe" });
  execFileSync(compiler, ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-mmacosx-version-min=13.0", "-isysroot", sdk,
   "-I", join(repository, "apps/native-chromium-host/src"), join(repository, "apps/native-chromium-host/src/kestrel_profile_reservation.cc"),
-  join(repository, "apps/native-chromium-host/tests/native_profile_reservation_fixture.cc"), "-o", fixture], { timeout: 30_000, stdio: "pipe" });
+  join(repository, "apps/native-chromium-host/tests/native_profile_reservation_fixture.cc"), rustReservation, "-o", fixture], { timeout: 30_000, stdio: "pipe" });
  fixtureCheck("free");
  stage = "first-launch";
  const first = launch(); await waitReady(first); fixtureCheck("busy");

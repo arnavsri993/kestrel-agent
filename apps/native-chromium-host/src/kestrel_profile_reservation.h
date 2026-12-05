@@ -3,7 +3,6 @@
 
 #include <memory>
 #include <string>
-#include <sys/types.h>
 
 namespace kestrel {
 enum class ProfileReservationError { kNone, kBusy, kUnsafe, kFailed };
@@ -19,17 +18,8 @@ class ProfileReservation {
   bool IsCurrent() const;
 
  private:
-  ProfileReservation(int parent_fd, int lock_fd, std::string parent,
-                     std::string lock_name, dev_t parent_dev, ino_t parent_ino,
-                     dev_t lock_dev, ino_t lock_ino);
-  int parent_fd_;
-  int lock_fd_;
-  std::string parent_;
-  std::string lock_name_;
-  dev_t parent_dev_;
-  ino_t parent_ino_;
-  dev_t lock_dev_;
-  ino_t lock_ino_;
+  explicit ProfileReservation(void* rust_handle);
+  void* rust_handle_;
 };
 }  // namespace kestrel
 #endif
