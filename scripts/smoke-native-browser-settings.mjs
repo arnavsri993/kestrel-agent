@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -33,18 +34,46 @@ for (const row of processRows) {
  assert.notEqual(existing, candidateExecutable, 'The candidate is already running; the canary requires its own single instance.');
 }
 const profile = await realpath(await mkdtemp(join(tmpdir(), 'kestrel-chromium-desktop-canary-')));
-await prepareNativeBrowserFixtureProfile({ profile, storage });
-const helper = join(profile, 'send-external-url');
-try { execFileSync('/usr/bin/xcrun', ['clang++', '-std=c++17', '-fobjc-arc', '-framework', 'Foundation', resolve('apps/native-chromium-host/tests/send_external_url.mm'), '-o', helper], { timeout: 30000, stdio: 'pipe' }); }
-catch (error) { await rm(profile, { recursive: true, force: true }); throw error; }
+let testAssets;
+const discardFixtureSetup = async () => {
+ await rm(profile, { recursive: true, force: true });
+ if (testAssets) await rm(testAssets, { recursive: true, force: true });
+};
+try {
+ await prepareNativeBrowserFixtureProfile({ profile, storage });
+ testAssets = await realpath(await mkdtemp(join(tmpdir(), 'kestrel-chromium-browser-settings-assets-')));
+}
+catch (error) { await discardFixtureSetup(); throw error; }
+const helper = join(testAssets, 'send-external-url');
+const passwordFillKey = join(testAssets, 'password-fill-key.pem');
+const passwordFillCertificate = join(testAssets, 'password-fill-certificate.pem');
+const passwordFillOpenSslConfig = join(testAssets, 'password-fill-openssl.cnf');
+try {
+ execFileSync('/usr/bin/xcrun', ['clang++', '-std=c++17', '-fobjc-arc', '-framework', 'Foundation', resolve('apps/native-chromium-host/tests/send_external_url.mm'), '-o', helper], { timeout: 30000, stdio: 'pipe' });
+ await writeFile(passwordFillOpenSslConfig, '[req]\ndistinguished_name=dn\nx509_extensions=v3_req\nprompt=no\n[dn]\nCN=Kestrel local password-fill test\n[v3_req]\nsubjectAltName=@alt_names\n[alt_names]\nDNS.1=localhost\nIP.1=127.0.0.1\n', { mode: 0o600 });
+ execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1', '-keyout', passwordFillKey, '-out', passwordFillCertificate, '-config', passwordFillOpenSslConfig], { timeout: 30000, stdio: 'pipe' });
+ await rm(passwordFillOpenSslConfig, { force: true });
+}
+catch (error) { await discardFixtureSetup(); throw error; }
 const evidence = resolve(process.env.KESTREL_NATIVE_SETTINGS_EVIDENCE || '.tmp/native-browser-settings-evidence');
 await mkdir(evidence, { recursive: true, mode: 0o700 });
 const receipt = { version: 1, startedAt: new Date().toISOString(), candidate: app, candidateSha256: await candidateDigest(app), storageMode: storage.mode, launches: [], stops: [], phases: [] };
-const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Owned URL canary</title><h1>Owned URL canary</h1>'); });
-await new Promise(done => server.listen(0, '127.0.0.1', done));
+const server = createHttpServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Owned URL canary</title><h1>Owned URL canary</h1>'); });
+const passwordFillHtml = '<!doctype html><title>Kestrel password fill canary</title><form><label>Login name <input id="username" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label></form>';
+const passwordFillServer = createHttpsServer({ key: await readFile(passwordFillKey), cert: await readFile(passwordFillCertificate) }, (req, res) => {
+ if (req.url !== '/login') { res.writeHead(404); res.end(); return; }
+ res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(passwordFillHtml);
+});
+await Promise.all([
+ new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); }),
+ new Promise((done, reject) => { passwordFillServer.once('error', reject); passwordFillServer.listen(0, '127.0.0.1', done); }),
+]);
 const origin = `http://127.0.0.1:${server.address().port}`;
+const passwordFillOrigin = `https://127.0.0.1:${passwordFillServer.address().port}`;
+const passwordFillUrl = `${passwordFillOrigin}/login`;
 let child, browser, endpoint, output = '', home, settings;
 let currentOperation = 'launch native Chromium candidate';
+const generatedFixtureValues = new Set();
 const phase = (name, details = {}) => { receipt.phases.push({ phase: name, passed: true, ...details }); currentOperation = name; console.log(`PASS ${name}`); };
 function diagnosticOutput(value) {
  return String(value)
@@ -86,7 +115,7 @@ async function start(coldUrl) {
  output = '';
  assertNativeBrowserFixtureStopped(storage);
  assert.equal(await candidateDigest(app), receipt.candidateSha256);
- const args = ['--kestrel-chromium-desktop', '--kestrel-cache-path', profile, '--kestrel-durable-profile', ...nativeBrowserFixtureStorageArgs(storage), '--remote-debugging-port=0'];
+ const args = ['--kestrel-chromium-desktop', '--kestrel-cache-path', profile, '--kestrel-durable-profile', ...nativeBrowserFixtureStorageArgs(storage), '--remote-debugging-port=0', '--ignore-certificate-errors'];
  if (storage.mode === 'production-vault') {
   assert(!args.some(arg => /test-profile-key|mock-keychain|real-keychain/i.test(arg)));
   args.push('--enable-automation');
@@ -223,6 +252,75 @@ async function section(id, label) {
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await selectSettingsSection(settings, id, label);
 }
+async function exerciseNativePasswordFill() {
+ currentOperation = 'fill a generated login on its exact HTTPS origin';
+ home = await pageFor(url => /^chrome-extension:\/\/[^/]+\/index\.html$/.test(url));
+ const created = await home.evaluate(input => window.kestrel.request({ type: 'browser-create-tab', input, active: true }), passwordFillUrl);
+ assert(created.ok, created.error);
+	let loginPage = await pageFor(url => url === passwordFillUrl);
+ await eventually(() => loginPage.locator('#password').isVisible(), 'HTTPS login fixture did not become visible');
+
+ await openSettings();
+	// Attaching to the new Settings target may reconnect CDP, so reacquire the
+	// login page handle before using it again.
+	loginPage = await pageFor(url => url === passwordFillUrl);
+ await section('browser-autofill', 'Autofill and passwords');
+ await settings.locator('.password-add-card > summary').click();
+ const addForm = settings.locator('.password-add-form');
+ const username = `kestrel-fill-${randomBytes(5).toString('hex')}`;
+ const password = `Kestrel-${randomBytes(24).toString('base64url')}`;
+ generatedFixtureValues.add(username);
+ generatedFixtureValues.add(password);
+ await addForm.getByLabel('Website').fill(passwordFillOrigin);
+ await addForm.getByLabel('Login name').fill(username);
+ await addForm.getByLabel('Password').fill(password);
+ await addForm.getByRole('button', { name: 'Add login', exact: true }).click();
+	await eventually(async () => (await settings.locator('.password-settings-message.success').innerText().catch(() => '')).includes('Saved login added.'), 'Generated login was not saved');
+	const activePageAtFill = await settings.evaluate(async () => {
+		const [window, tabs] = await Promise.all([
+			chrome.windows.getLastFocused({ windowTypes: ['normal'] }),
+			chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+		]);
+		const tab = tabs[0];
+		let protocol = '';
+		try { protocol = new URL(tab?.url || '').protocol; } catch {}
+		return { windowFocused: window?.focused === true, matchingWindow: tab?.windowId === window?.id, active: tab?.active === true, protocol };
+	});
+	receipt.passwordFillPreflight = activePageAtFill;
+
+	const fillButton = settings.getByRole('button', { name: 'Fill 127.0.0.1 login on its matching site tab', exact: true });
+ await fillButton.click();
+ await eventually(async () => await loginPage.locator('#username').inputValue() === username &&
+  await loginPage.locator('#password').inputValue() === password, 'Native password fill did not populate the exact-origin empty fields');
+ phase('native-password-fill-exact-origin-visible-empty-fields', { origin: new URL(passwordFillUrl).origin, filledFields: 2 });
+
+ await loginPage.locator('#username').fill('preexisting-user');
+ await loginPage.locator('#password').fill('preexisting-password');
+	 await activateUi(settings);
+ await fillButton.click();
+ await eventually(async () => (await settings.getByRole('alert').innerText().catch(() => '')).includes('empty matching login field'), 'Native password fill did not report that no empty fields were available');
+ assert.equal(await loginPage.locator('#username').inputValue(), 'preexisting-user');
+ assert.equal(await loginPage.locator('#password').inputValue(), 'preexisting-password');
+ phase('native-password-fill-preserves-nonempty-fields');
+
+ const wrongOriginUrl = passwordFillUrl.replace('127.0.0.1', 'localhost');
+ home = await pageFor(url => /^chrome-extension:\/\/[^/]+\/index\.html$/.test(url));
+ const wrongCreated = await home.evaluate(input => window.kestrel.request({ type: 'browser-create-tab', input, active: true }), wrongOriginUrl);
+ assert(wrongCreated.ok, wrongCreated.error);
+ const wrongPage = await pageFor(url => url === wrongOriginUrl);
+ await eventually(() => wrongPage.locator('#password').isVisible(), 'Cross-origin HTTPS fixture did not become visible');
+	 settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
+	 const crossOriginResult = await settings.evaluate(async () => {
+	  const listing = await window.kestrel.request({ type: 'password-list' });
+	  if (!listing.ok || !Array.isArray(listing.passwords) || listing.passwords.length !== 1) return { ok: false, error: 'The generated login could not be confirmed.' };
+	  return window.kestrel.request({ type: 'password-fill-page', passwordId: listing.passwords[0].id });
+	 });
+	 assert.equal(crossOriginResult.ok, false, 'Native password fill must reject a different active HTTPS origin');
+	 assert.match(crossOriginResult.error, /different HTTPS website/);
+ assert.equal(await wrongPage.locator('#username').inputValue(), '');
+ assert.equal(await wrongPage.locator('#password').inputValue(), '');
+ phase('native-password-fill-refuses-cross-origin');
+}
 async function clickChromeRoute(sectionId, sectionLabel, buttonLabel, url, expectedWindow) {
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await activateUi(settings); await section(sectionId, sectionLabel);
@@ -232,6 +330,17 @@ async function clickChromeRoute(sectionId, sectionLabel, buttonLabel, url, expec
  assert(panel.targetId); return target;
 }
 try {
+ if (storage.mode === 'production-vault') {
+  // Keep the production-vault profile pristine until the native host creates
+  // its local vault. This mode focuses on the password action; the default
+  // test-key mode below retains the full settings and startup-URL canary.
+  await start();
+  await exerciseNativePasswordFill();
+  await stop();
+  receipt.fixtureStorage = await captureNativeBrowserFixtureStorage({ profile, storage });
+  receipt.scope = 'Generated production-vault profile; exact-origin password fill, nonempty-field preservation, cross-origin refusal, and cleanup.';
+  receipt.result = 'passed';
+ } else {
  const cold = `${origin}/cold`; await start(cold);
  const homeTarget = await targetFor(home.url()); const ownerWindow = await windowId(homeTarget.targetId);
  const coldTarget = await targetFor(cold); assert.equal(await windowId(coldTarget.targetId), ownerWindow);
@@ -396,6 +505,7 @@ try {
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await clickChromeRoute('browser-downloads', 'Downloads', 'Open Download settings', 'chrome://settings/downloads', ownerWindow);
  phase('browser-settings-downloads-and-companion');
+ await exerciseNativePasswordFill();
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await activateUi(settings); await section('browser-appearance', 'Appearance & new tab');
  const png = imageFixture(); assert(png.length > 1024 * 1024 && png.length < 5 * 1024 * 1024);
@@ -453,6 +563,7 @@ try {
  await stop();
  receipt.fixtureStorage = await captureNativeBrowserFixtureStorage({ profile, storage });
  receipt.result = 'passed';
+ }
 } catch (error) {
  receipt.result = 'failed'; receipt.error = String(error?.stack || error);
  try { if (home && !home.isClosed()) receipt.documentAtFailure = await home.evaluate(() => ({ bridgeReady: typeof window.kestrel?.request === 'function', identityAttempts: window.__nativeIdentityAttempts, injectedFailure: sessionStorage.getItem('kestrel-test-document-id'), visibility: document.visibilityState, text: document.body.innerText.slice(0, 2000) })); } catch {}
@@ -473,9 +584,12 @@ try {
  if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await new Promise(done => child.once('exit', done)); }
  await browser?.close().catch(() => {});
  await new Promise(done => server.close(done));
+ await new Promise(done => passwordFillServer.close(done));
+ await rm(testAssets, { recursive: true, force: true });
  try { receipt.candidateSha256After = await candidateDigest(app); if (receipt.candidateSha256After !== receipt.candidateSha256) { receipt.result = 'failed'; receipt.candidateChanged = true; process.exitCode = 1; } } catch (error) { receipt.result = 'failed'; receipt.digestError = String(error); process.exitCode = 1; }
  receipt.finishedAt = new Date().toISOString();
- await writeFile(join(evidence, 'runtime.log'), output);
+	const safeOutput = [...generatedFixtureValues].reduce((text, value) => text.split(value).join('[redacted fixture value]'), output);
+	await writeFile(join(evidence, 'runtime.log'), safeOutput);
  if (!child || (child.exitCode !== null || child.signalCode !== null)) {
   try { assertNativeBrowserFixtureStopped(storage); await rm(profile, { recursive: true, force: true }); receipt.generatedProfileRemoved = true; }
   catch (error) { receipt.generatedProfileRemoved = false; receipt.result = 'failed'; receipt.cleanupError = String(error); process.exitCode = 1; }

@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { createNativeRequestScope } from "./native-request-scope.mjs";
+import { createNativeRequestScope, isNativeCancellableRequest } from "./native-request-scope.mjs";
 
 describe("renderer native request scopes", () => {
+	it("cancels read and reveal work but lets submitted vault mutations finish", () => {
+		expect(isNativeCancellableRequest("password-fill-page")).toBe(true);
+		expect(isNativeCancellableRequest("native-password-fill-credential")).toBe(true);
+		expect(isNativeCancellableRequest("password-list")).toBe(true);
+		expect(isNativeCancellableRequest("password-copy")).toBe(true);
+		expect(isNativeCancellableRequest("password-add")).toBe(false);
+		expect(isNativeCancellableRequest("password-update")).toBe(false);
+		expect(isNativeCancellableRequest("password-remove")).toBe(false);
+		expect(isNativeCancellableRequest("autofill-profile-save")).toBe(false);
+	});
+
 	it("aborts only the closing port's plugin and knowledge work and leaves agent and other-port work alive", () => {
 		const firstPort = createNativeRequestScope();
 		const secondPort = createNativeRequestScope();
@@ -14,12 +25,16 @@ describe("renderer native request scopes", () => {
 		const firstSecrets = firstPort.begin({ type: "external-secret-sync" });
 		const firstAgent = firstPort.begin({ type: "runtime-run-agent" });
 		const firstAutofill = firstPort.begin({ type: "autofill-profile-fill" });
+		const firstPasswordFill = firstPort.begin({ type: "password-fill-page" });
+		const firstPasswordRead = firstPort.begin({ type: "native-password-fill-credential" });
 		const secondPlugin = secondPort.begin({ type: "plugin-remove-installed" });
 
 		expect(firstPlugin.signal?.aborted).toBe(false);
 		expect(firstRecovery.signal?.aborted).toBe(false);
 		expect(firstAgent.signal).toBeUndefined();
 		expect(firstAutofill.signal?.aborted).toBe(false);
+		expect(firstPasswordFill.signal?.aborted).toBe(false);
+		expect(firstPasswordRead.signal?.aborted).toBe(false);
 		expect(secondPlugin.signal?.aborted).toBe(false);
 
 		firstPort.close();
@@ -33,6 +48,8 @@ describe("renderer native request scopes", () => {
 		expect(firstSecrets.signal?.aborted).toBe(true);
 		expect(firstAgent.signal).toBeUndefined();
 		expect(firstAutofill.signal?.aborted).toBe(true);
+		expect(firstPasswordFill.signal?.aborted).toBe(true);
+		expect(firstPasswordRead.signal?.aborted).toBe(true);
 		expect(secondPlugin.signal?.aborted).toBe(false);
 		secondPort.close();
 		expect(secondPlugin.signal?.aborted).toBe(true);

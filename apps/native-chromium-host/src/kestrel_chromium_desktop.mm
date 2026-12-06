@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <AVFoundation/AVFoundation.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <Sparkle/Sparkle.h>
 #include <algorithm>
@@ -51,6 +52,7 @@
 #include "native_broker_environment.h"
 #include "kestrel_native_core_keychain.h"
 #include "kestrel_browser_local_vault.h"
+#include "kestrel_native_browser_vault_bridge.h"
 #include "kestrel_native_core_key_dispatch.h"
 #include "kestrel_native_profile_transfer.h"
 
@@ -62,6 +64,27 @@ constexpr bool kNativeBrowserFrameEnabled = false;
 #endif
 
 bool RequestNativeWindow(bool dock_activation);
+
+void SendDesktopHostResponse(NSTask* broker, NSPipe* input, NSString* request_id,
+							 NSDictionary* response) {
+	if (!broker.running || !request_id.length || !response) return;
+	NSData* bytes = [NSJSONSerialization dataWithJSONObject:@{@"kind": @"host-response",
+		@"id": request_id, @"response": response} options:0 error:nil];
+	if (!bytes) return;
+	NSMutableData* line = [bytes mutableCopy];
+	[line appendBytes:"\n" length:1];
+	@try { [input.fileHandleForWriting writeData:line]; } @catch (NSException*) {}
+}
+
+bool IsNativeBrowserVaultRequestType(NSString* type) {
+	static NSSet<NSString*>* supported = [NSSet setWithArray:@[
+		@"autofill-profile-get", @"autofill-profile-save", @"password-list",
+		@"password-add", @"password-remove", @"password-update-username",
+		@"password-update", @"password-copy", @"password-reveal",
+		@"native-password-fill-credential"]];
+	return [supported containsObject:type];
+}
+
 class OpenKestrelNewTabTask final : public CefTask {
  public:
   OpenKestrelNewTabTask(CefRefPtr<CefBrowser> browser, std::string expected, std::string ui)
@@ -822,6 +845,11 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     [alert runModal];
     return 1;
   }
+  auto native_browser_vault = std::make_shared<NativeBrowserVault>();
+  if (!native_browser_vault->Open(resolved, &vault_error)) {
+    native_browser_vault.reset();
+    std::cerr << "Kestrel's protected browser password and autofill storage is unavailable." << std::endl;
+  }
   NSDictionary* core_selection = KestrelResolveNativeCoreProfileSelection(profile,&error);
   NSString* core_profile = core_selection[@"profilePath"];
   if (!core_profile) { NSAlert* alert = [[NSAlert alloc] init]; alert.messageText = @"Core profile unavailable"; alert.informativeText = error.localizedDescription ?: @"Existing profiles were preserved."; [alert runModal]; return 1; }
@@ -917,6 +945,8 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     [broker terminate];
     return 1;
   }
+  __block NSMutableDictionary<NSString*, LAContext*>* password_auth_contexts =
+      [NSMutableDictionary dictionary];
   NSMutableData* event_buffer = [[NSMutableData alloc] init];
   output.fileHandleForReading.readabilityHandler = ^(NSFileHandle* handle) {
     NSData* data = handle.availableData;
@@ -944,6 +974,17 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
       [event_buffer replaceBytesInRange:NSMakeRange(0, range.location + 1) withBytes:nullptr length:0];
       NSDictionary* value = [NSJSONSerialization JSONObjectWithData:message options:0 error:nil];
       if (![value isKindOfClass:NSDictionary.class]) continue;
+      if ([value[@"kind"] isEqualToString:@"host-cancel"] &&
+          [value[@"id"] isKindOfClass:NSString.class] &&
+          [value[@"id"] hasPrefix:@"host-"] && [value[@"id"] length] <= 100) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          LAContext* context = password_auth_contexts[value[@"id"]];
+          if (!context) return;
+          [password_auth_contexts removeObjectForKey:value[@"id"]];
+          [context invalidate];
+        });
+        continue;
+      }
       if ([value[@"kind"] isEqualToString:@"native-core-profile-key-request"] &&
           [value[@"requestId"] isKindOfClass:NSString.class] &&
           [value[@"requestId"] isEqualToString:@"native-core-profile-key-v1"]) {
@@ -1078,7 +1119,82 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
           id request_type = value[@"request"][@"type"];
           NSString* type = [request_type isKindOfClass:NSString.class] ? request_type : nil;
           NSDictionary* response = @{@"ok":@NO, @"error":@"Unsupported native desktop request."};
-          if ([type isEqualToString:@"reveal-local-backup-folder"]) {
+          if (IsNativeBrowserVaultRequestType(type)) {
+            NSDictionary* request = value[@"request"];
+            NSString* request_id = [value[@"id"] isKindOfClass:NSString.class] ? value[@"id"] : nil;
+            const BOOL valid_host_request = request_id.length <= 100 &&
+                [request_id hasPrefix:@"host-"] && native_browser_vault != nullptr;
+            if (!valid_host_request) {
+              response = @{@"ok": @NO, @"error": @"Kestrel's protected browser vault is unavailable."};
+            } else if ([type isEqualToString:@"password-copy"] ||
+                       [type isEqualToString:@"password-reveal"]) {
+              if (request.count != 2 || ![request[@"passwordId"] isKindOfClass:NSString.class]) {
+                response = @{@"ok": @NO, @"error": @"Saved password details are invalid."};
+              } else {
+                LAContext* context = [[LAContext alloc] init];
+                NSError* availability_error = nil;
+                NSString* reason = [type isEqualToString:@"password-copy"]
+                    ? @"Copy a saved password" : @"Reveal a saved password";
+                if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                                           error:&availability_error]) {
+                  response = @{@"ok": @NO, @"error": @"Local device verification is unavailable. No password was exposed."};
+                } else {
+                  password_auth_contexts[request_id] = context;
+                  [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                          localizedReason:reason
+                                    reply:^(BOOL success, NSError* authentication_error) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                      if (password_auth_contexts[request_id] != context) {
+                        [context invalidate];
+                        return;
+                      }
+                      [password_auth_contexts removeObjectForKey:request_id];
+                      NSDictionary* action_response = nil;
+                      if (!success) {
+                        action_response = @{@"ok": @NO, @"error": @"Local device verification was not completed. No password was exposed."};
+                      } else {
+                        NSString* password_error = nil;
+                        NSString* password = KestrelNativeBrowserVaultPassword(
+                            native_browser_vault.get(), request[@"passwordId"], &password_error);
+                        if (!password) {
+                          action_response = @{@"ok": @NO, @"error": password_error ?: @"Kestrel could not read the saved password."};
+                        } else if ([type isEqualToString:@"password-copy"]) {
+                          NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+                          [pasteboard clearContents];
+                          if (![pasteboard setString:password forType:NSPasteboardTypeString]) {
+                            action_response = @{@"ok": @NO, @"error": @"Kestrel could not copy the saved password."};
+                          } else {
+                            const NSInteger copied_change_count = pasteboard.changeCount;
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+                                dispatch_get_main_queue(), ^{
+                                  NSPasteboard* current = [NSPasteboard generalPasteboard];
+                                  if (current.changeCount == copied_change_count) [current clearContents];
+                                });
+                            action_response = @{@"ok": @YES};
+                          }
+                        } else {
+                          NSAlert* alert = [[NSAlert alloc] init];
+                          alert.messageText = @"Saved password";
+                          alert.informativeText = [NSString stringWithFormat:
+                              @"%@\n\nAnyone who can see this window can read it.", password];
+                          [alert addButtonWithTitle:@"Done"];
+                          [alert runModal];
+                          alert.informativeText = @"";
+                          action_response = @{@"ok": @YES};
+                        }
+                        password = nil;
+                      }
+                      [context invalidate];
+                      SendDesktopHostResponse(broker, input, request_id, action_response);
+                    });
+                  }];
+                  return;
+                }
+              }
+            } else {
+              response = KestrelNativeBrowserVaultRequest(native_browser_vault.get(), request);
+            }
+          } else if ([type isEqualToString:@"reveal-local-backup-folder"]) {
             id raw_path = value[@"request"][@"backupPath"];
             NSString* path = CanonicalNativeDialogPath(raw_path);
             const bool valid_request = [value[@"id"] hasPrefix:@"dialog-"] && [value[@"id"] length] <= 100 &&

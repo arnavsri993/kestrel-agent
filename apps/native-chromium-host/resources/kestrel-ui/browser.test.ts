@@ -70,7 +70,7 @@ function makeChrome() {
 			onUpdated: event("tab-updated"), onMoved: event("tab-moved"), onAttached: event("tab-attached"), onDetached: event("tab-detached"),
 		},
 		windows: {
-			getLastFocused: invoke(() => ({ id: 7 })),
+			getLastFocused: invoke(() => ({ id: 7, focused: true })),
 			getAll: invoke(() => [...new Set(tabs.map(tab => tab.windowId))].map(id => ({ id }))),
 			update: invoke((id: number) => ({ id })),
 			create: invoke(({ url }: { url: string | string[] }) => {
@@ -100,6 +100,15 @@ function makeChrome() {
 		downloads: { search: invoke(() => downloads), cancel: invoke(() => undefined), onChanged: event("download-changed") },
 		management: { getAll: invoke(() => [{ id: "b".repeat(32), type: "extension", name: "Fixture", version: "1.0", enabled: true, installType: "normal" }]) },
 	};
+	Object.assign(chrome, {
+		webNavigation: { getFrame: invoke(({ tabId }: { tabId: number }) => {
+			const tab = tabs.find((item) => item.id === tabId);
+			return tab ? { documentId: `document-${tab.id}`, documentLifecycle: "active", url: tab.url } : undefined;
+		}) },
+		scripting: { executeScript: invoke((options: { target: { tabId: number; documentIds: string[] } }) => [
+			{ frameId: 0, documentId: options.target.documentIds[0], result: { ok: true, filled: 2 } },
+		]) },
+	});
 	return { chrome, tabs, storage, session, bookmarks, handlers, failMove: () => { failBookmarkMove = true; }, failStorage: () => { failBookmarkStorage = true; }, failAfterCreates: (count: number) => { failCreateAfter = count; }, failUpdate: () => { failBookmarkUpdate = true; }, failAfterMoves: (count: number) => { failMoveAfter = count; }, afterMove: (callback: () => void) => { afterMove = callback; } };
 }
 
@@ -890,6 +899,58 @@ describe("native first-party browser adapter", () => {
 		expect(serializedArgs).toEqual([{ email: "mira@example.test", "given-name": "Mira" }, "https://example.com"]);
 		expect(getFrame).toHaveBeenCalledTimes(2);
 		expect(profile).toEqual({ email: "mira@example.test", "given-name": "Mira" });
+	});
+
+	it("switches from the active Kestrel Settings tab to one exact-origin site tab before filling", async () => {
+		const { chrome, tabs } = makeChrome();
+		tabs[0].active = false;
+		tabs[1].active = true;
+		tabs.push({ id: 13, windowId: 7, active: false, status: "complete", title: "Example login", url: "https://example.com/login" });
+		const executeScript = vi.spyOn((chrome as any).scripting, "executeScript");
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		const settingsSender = { ...sender, url: `${uiUrl}?app=settings`, tab: { id: 12, windowId: 7 } };
+		const readCredential = vi.fn(async () => ({ username: "fixture-user", password: "fixture-password" }));
+		const response = await adapter.fillPasswordPage(readCredential, settingsSender, undefined, "https://example.com");
+		expect(response).toEqual({ ok: true, filled: 2 });
+		expect(tabs.find((tab) => tab.active)?.id).toBe(13);
+		expect(readCredential).toHaveBeenCalledWith("https://example.com");
+		expect(executeScript.mock.calls[0]?.[0]).toMatchObject({
+			target: { tabId: 13, documentIds: ["document-13"] },
+			world: "ISOLATED",
+			args: ["https://example.com", "fixture-user", "fixture-password"],
+		});
+	});
+
+	it("refuses a different active HTTPS origin without switching to another matching tab", async () => {
+		const { chrome, tabs } = makeChrome();
+		tabs[0].active = false;
+		tabs[1].active = false;
+		tabs.push({ id: 13, windowId: 7, active: false, status: "complete", title: "Saved site", url: "https://example.com/login" });
+		tabs.push({ id: 14, windowId: 7, active: true, status: "complete", title: "Other site", url: "https://other.example/login" });
+		const executeScript = vi.spyOn((chrome as any).scripting, "executeScript");
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		const readCredential = vi.fn();
+		expect(await adapter.fillPasswordPage(readCredential, { ...sender, tab: { id: 12, windowId: 7 } }, undefined, "https://example.com"))
+			.toMatchObject({ ok: false, error: expect.stringMatching(/different HTTPS website/) });
+		expect(tabs.find((tab) => tab.active)?.id).toBe(14);
+		expect(readCredential).not.toHaveBeenCalled();
+		expect(executeScript).not.toHaveBeenCalled();
+	});
+
+	it("refuses to guess when Settings has multiple open tabs for the saved origin", async () => {
+		const { chrome, tabs } = makeChrome();
+		tabs[0].active = false;
+		tabs[1].active = true;
+		tabs.push({ id: 13, windowId: 7, active: false, status: "complete", title: "Example login one", url: "https://example.com/login" });
+		tabs.push({ id: 14, windowId: 7, active: false, status: "complete", title: "Example login two", url: "https://example.com/sign-in" });
+		const executeScript = vi.spyOn((chrome as any).scripting, "executeScript");
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		const readCredential = vi.fn();
+		expect(await adapter.fillPasswordPage(readCredential, { ...sender, url: `${uiUrl}?app=settings`, tab: { id: 12, windowId: 7 } }, undefined, "https://example.com"))
+			.toMatchObject({ ok: false, error: expect.stringMatching(/More than one matching/) });
+		expect(tabs.find((tab) => tab.active)?.id).toBe(12);
+		expect(readCredential).not.toHaveBeenCalled();
+		expect(executeScript).not.toHaveBeenCalled();
 	});
 
 	it("refuses a changed or insecure page before filling and clears the parsed profile copy", async () => {

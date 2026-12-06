@@ -8,6 +8,7 @@ import { createNativeBookmarkTransfer } from "./bookmark-transfer.mjs";
 import { createNativeHistoryTransfer, NATIVE_HISTORY_SYNC_STATUS_KEY, NATIVE_IMPORTED_HISTORY_KEY, normalizeNativeHistory } from "./history-transfer.mjs";
 import { isNativeBrowserSettingsUrl } from "../../../../packages/shared-types/src/native-browser-settings.ts";
 import { fillAutofillProfileInPage } from "./profile-autofill.mjs";
+import { fillNativePasswordInPage } from "./native-password-fill.mjs";
 
 const TAB_IDS_KEY = "kestrel.native.browser.tabIds.v1";
 const SETTINGS_KEY = "kestrel.native.browser.settings.v1";
@@ -728,6 +729,102 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 			for (const key of Object.keys(profile)) profile[key] = "";
 		}
 	}
+	async function fillPasswordPage(readCredential, sender, signal, expectedOrigin) {
+		let credential;
+		try {
+			signal?.throwIfAborted();
+			const [window, tabs] = await Promise.all([
+				invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+				invoke(chromeApi.tabs, "query", { active: true, lastFocusedWindow: true }),
+			]);
+			let tab = tabs?.[0];
+			if (!window?.focused || !Number.isInteger(window.id) || !tab || tab.windowId !== window.id ||
+				!tab.active || tab.incognito || tab.discarded || tab.status !== "complete" ||
+				tab.pendingUrl || typeof tab.url !== "string")
+				throw new Error("Select a loaded HTTPS page in the active Kestrel window before filling a saved login.");
+			const originOf = (value) => {
+				try {
+					const url = new URL(value);
+					if (url.protocol !== "https:" || url.username || url.password || url.origin === "null") return undefined;
+					return url.origin;
+				} catch { return undefined; }
+			};
+			let origin = originOf(tab.url);
+			if (!origin && expectedOrigin && sender?.id === chromeApi.runtime.id &&
+				sender.tab?.id === tab.id && sender.tab?.windowId === window.id &&
+				tab.url.startsWith(`chrome-extension://${chromeApi.runtime.id}/`)) {
+				const windowTabs = await invoke(chromeApi.tabs, "query", { windowId: window.id });
+				const matching = windowTabs.filter((candidate) => candidate.id !== tab.id &&
+					candidate.windowId === window.id && candidate.status === "complete" &&
+					!candidate.incognito && !candidate.discarded && !candidate.pendingUrl &&
+					originOf(candidate.url) === expectedOrigin);
+				if (matching.length === 0)
+					throw new Error("Open the saved login's HTTPS website in this window, then try again.");
+				if (matching.length !== 1)
+					throw new Error("More than one matching website tab is open. Select the one you want to fill and try again.");
+				signal?.throwIfAborted();
+				await invoke(chromeApi.tabs, "update", matching[0].id, { active: true });
+				const [focusedWindow, selectedTabs] = await Promise.all([
+					invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+					invoke(chromeApi.tabs, "query", { active: true, lastFocusedWindow: true }),
+				]);
+				tab = selectedTabs?.[0];
+				if (!focusedWindow?.focused || focusedWindow.id !== window.id || !tab ||
+					tab.id !== matching[0].id || tab.windowId !== window.id || !tab.active ||
+					tab.incognito || tab.discarded || tab.status !== "complete" || tab.pendingUrl)
+					throw new Error("The matching website tab could not be selected. Check Kestrel before retrying.");
+				origin = originOf(tab.url);
+			}
+			if (!origin) throw new Error("Saved passwords can only be filled on an active HTTPS page.");
+			if (origin !== expectedOrigin)
+				throw new Error("That saved login belongs to a different HTTPS website.");
+			const frame = await invoke(chromeApi.webNavigation, "getFrame", { tabId: tab.id, frameId: 0 });
+			signal?.throwIfAborted();
+			if (!frame?.documentId || frame.documentLifecycle !== "active" || frame.url !== tab.url)
+				throw new Error("The page changed before Kestrel could fill the saved login.");
+			credential = await readCredential(origin);
+			signal?.throwIfAborted();
+			const [focusedWindow, currentTab, currentFrame] = await Promise.all([
+				invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+				invoke(chromeApi.tabs, "get", tab.id),
+				invoke(chromeApi.webNavigation, "getFrame", { tabId: tab.id, frameId: 0 }),
+			]);
+			if (!focusedWindow?.focused || focusedWindow.id !== window.id || !currentTab?.active ||
+				currentTab.windowId !== window.id || currentTab.url !== tab.url || currentTab.pendingUrl ||
+				currentFrame?.documentId !== frame.documentId || currentFrame.documentLifecycle !== "active" ||
+				currentFrame.url !== frame.url)
+				throw new Error("The active page changed before Kestrel could fill the saved login.");
+			const results = await invoke(chromeApi.scripting, "executeScript", {
+				target: { tabId: tab.id, documentIds: [frame.documentId] },
+				world: "ISOLATED", func: fillNativePasswordInPage,
+				args: [origin, credential.username, credential.password],
+			});
+			signal?.throwIfAborted();
+			const [afterWindow, afterTab, afterFrame] = await Promise.all([
+				invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+				invoke(chromeApi.tabs, "get", tab.id),
+				invoke(chromeApi.webNavigation, "getFrame", { tabId: tab.id, frameId: 0 }),
+			]);
+			const result = results?.[0];
+			if (results?.length === 1 && result.result?.reason === "no-matching-fields")
+				throw new Error("No empty matching login fields were available.");
+			if (!afterWindow?.focused || afterWindow.id !== window.id || !afterTab?.active ||
+				afterTab.windowId !== window.id || afterTab.url !== tab.url || afterTab.pendingUrl ||
+				afterFrame?.documentId !== frame.documentId || afterFrame.documentLifecycle !== "active" ||
+				afterFrame.url !== frame.url || results?.length !== 1 || result.frameId !== 0 ||
+				result.documentId !== frame.documentId || result.result?.ok !== true ||
+				!Number.isSafeInteger(result.result.filled) || result.result.filled < 1)
+				throw new Error("No matching empty login fields could be filled, or the page changed during the operation.");
+			return { ok: true, filled: result.result.filled };
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message.slice(0, 500) : "The saved login could not be filled." };
+		} finally {
+			if (credential && typeof credential === "object") {
+				credential.username = "";
+				credential.password = "";
+			}
+		}
+	}
 	async function loginCode(input, signal) {
 		// Keep all errors static: neither page content nor the code enters logs.
 		try {
@@ -947,5 +1044,5 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 		focusedWindowId = window.id;
 		return { tabId: tab.id, windowId: window.id };
 	}
-	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, fillAutofillProfile, openExternalUrl, openNativeWindow };
+	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, fillAutofillProfile, fillPasswordPage, openExternalUrl, openNativeWindow };
 }

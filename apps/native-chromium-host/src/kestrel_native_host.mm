@@ -1217,6 +1217,9 @@ struct NativeUserBrowserTab {
   std::string pending_context_url;
   std::map<std::string, NativeAutomationElementRef> element_refs;
   std::map<int, std::string> pending_devtools_kinds;
+  std::map<int, CefRefPtr<CefMessageRouterBrowserSide::Callback>>
+      pending_password_fill_callbacks;
+  std::map<int, std::string> pending_password_fill_urls;
   CefRefPtr<KestrelUserBrowserClient> client;
   CefRefPtr<CefBrowserView> view;
   CefRefPtr<CefBrowser> native_browser;
@@ -2055,7 +2058,8 @@ class KestrelClient : public CefClient,
                                      const std::string& method,
                                      CefRefPtr<CefDictionaryValue> params,
                                      const std::string& kind,
-                                     std::string* error) {
+                                     std::string* error,
+                                     int* message_id_output = nullptr) {
     CefRefPtr<CefBrowser> browser = tab.Browser();
     if (!browser || !browser->IsValid()) {
       if (error) *error = "Native Chromium browser tab is unavailable.";
@@ -2070,6 +2074,161 @@ class KestrelClient : public CefClient,
       return false;
     }
     tab.pending_devtools_kinds[message_id] = kind;
+    if (message_id_output) *message_id_output = message_id;
+    return true;
+  }
+
+  bool BeginNativePasswordFill(const std::string& password_id,
+                               BridgeCallback callback) {
+    auto fail = [&](const std::string& message) {
+      RespondNativeError(callback, message);
+      return true;
+    };
+    NativeUserBrowserTab* tab = FindUserBrowserTab(user_browser_active_tab_id_);
+    if (!tab || tab->closing || tab->loading || tab->native_home) {
+      return fail("The active browser page is not ready for password filling.");
+    }
+    CefRefPtr<CefBrowser> browser = tab->Browser();
+    if (!browser || !browser->IsValid() || !browser->GetMainFrame()) {
+      return fail("The active browser page is not available.");
+    }
+    const std::string current_url =
+        browser->GetMainFrame()->GetURL().ToString();
+    const std::optional<std::string> safe_url =
+        safe_user_browser_url(current_url);
+    CefURLParts parts;
+    if (!safe_url || !CefParseURL(*safe_url, parts) ||
+        CefString(&parts.scheme) != "https") {
+      return fail("Saved passwords can only be filled on HTTPS websites.");
+    }
+    const std::string current_origin = http_origin_from_url(*safe_url);
+    if (current_origin.empty()) {
+      return fail("The active website origin could not be verified.");
+    }
+
+    std::vector<NativeBrowserPassword> entries;
+    std::string error;
+    if (!native_browser_vault_.ReadPasswords(&entries, &error)) {
+      return fail(error.empty()
+          ? "Kestrel could not read the protected saved password."
+          : error);
+    }
+    auto clear_sensitive = [](std::string* value) {
+      if (!value) return;
+      volatile char* data = value->data();
+      for (size_t n = value->size(); n; --n) *data++ = 0;
+      value->clear();
+    };
+    auto entry = std::find_if(
+        entries.begin(), entries.end(), [&](const NativeBrowserPassword& item) {
+          return item.id == password_id;
+        });
+    if (entry == entries.end()) {
+      for (NativeBrowserPassword& item : entries)
+        clear_sensitive(&item.password);
+      return fail("That saved login is no longer available.");
+    }
+    if (entry->origin != current_origin) {
+      for (NativeBrowserPassword& item : entries)
+        clear_sensitive(&item.password);
+      return fail("That saved login is only available on its exact HTTPS website.");
+    }
+    std::string username = entry->username;
+    std::string password = entry->password;
+    for (NativeBrowserPassword& item : entries)
+      clear_sensitive(&item.password);
+    entries.clear();
+
+    CefRefPtr<CefDictionaryValue> fill_data = CefDictionaryValue::Create();
+    fill_data->SetString("url", *safe_url);
+    fill_data->SetString("origin", current_origin);
+    fill_data->SetString("username", username);
+    fill_data->SetString("password", password);
+    clear_sensitive(&username);
+    clear_sensitive(&password);
+    CefRefPtr<CefValue> fill_value = CefValue::Create();
+    fill_value->SetDictionary(fill_data);
+    std::string fill_json =
+        CefWriteJSON(fill_value, JSON_WRITER_DEFAULT).ToString();
+    fill_data->SetString("password", "");
+    if (fill_json.empty()) {
+      clear_sensitive(&fill_json);
+      return fail("Kestrel could not prepare the saved login for this page.");
+    }
+
+    std::string expression = "(() => { const data = " + fill_json + R"JS(;
+      const result = (ok, reason, filled = 0) =>
+        JSON.stringify({ ok, reason, filled });
+      if (window.top !== window || location.href !== data.url ||
+          location.protocol !== "https:" || location.origin !== data.origin) {
+        return result(false, "page-changed");
+      }
+      const visible = (field) => {
+        const rect = field.getBoundingClientRect();
+        const style = window.getComputedStyle(field);
+        return rect.width > 0 && rect.height > 0 &&
+          style.display !== "none" && style.visibility !== "hidden";
+      };
+      const eligible = (field) => field instanceof HTMLInputElement &&
+        !field.disabled && !field.readOnly && field.value === "" && visible(field);
+      const passwordFields = Array.from(
+        document.querySelectorAll('input[type="password"]'))
+        .filter((field) => eligible(field) &&
+          !field.autocomplete.split(/\s+/).includes("new-password"));
+      const currentPasswordFields = passwordFields.filter((field) =>
+        field.autocomplete.split(/\s+/).includes("current-password"));
+      const passwordField = currentPasswordFields.length === 1
+        ? currentPasswordFields[0]
+        : currentPasswordFields.length === 0 && passwordFields.length === 1
+          ? passwordFields[0] : null;
+      const root = passwordField && passwordField.form
+        ? passwordField.form : document;
+      const usernameFields = Array.from(root.querySelectorAll(
+        'input[autocomplete~="username"], input[autocomplete~="email"]'))
+        .filter((field) => eligible(field) && field.type !== "password");
+      const exactUsernameFields = usernameFields.filter((field) =>
+        field.autocomplete.split(/\s+/).includes("username"));
+      const emailFields = usernameFields.filter((field) =>
+        field.autocomplete.split(/\s+/).includes("email"));
+      const usernameField = exactUsernameFields.length === 1
+        ? exactUsernameFields[0]
+        : exactUsernameFields.length === 0 && emailFields.length === 1
+          ? emailFields[0] : null;
+      const setValue = (field, value) => {
+        const descriptor = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype, "value");
+        if (!descriptor || !descriptor.set) return false;
+        descriptor.set.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      };
+      let filled = 0;
+      if (usernameField && data.username.length > 0 &&
+          setValue(usernameField, data.username)) filled++;
+      if (passwordField && setValue(passwordField, data.password)) filled++;
+      return filled ? result(true, "", filled) :
+        result(false, "no-matching-fields");
+    })())JS";
+    clear_sensitive(&fill_json);
+
+    CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+    params->SetString("expression", expression);
+    params->SetBool("returnByValue", true);
+    params->SetBool("awaitPromise", false);
+    clear_sensitive(&expression);
+    int message_id = 0;
+    if (!CallUserBrowserDevToolsMethod(*tab, "Runtime.evaluate", params,
+                                       "password-fill", &error,
+                                       &message_id)) {
+      params->SetString("expression", "");
+      return fail(error.empty()
+          ? "Kestrel could not reach the active login page."
+          : error);
+    }
+    params->SetString("expression", "");
+    tab->pending_password_fill_callbacks[message_id] = callback;
+    tab->pending_password_fill_urls[message_id] = *safe_url;
     return true;
   }
 
@@ -2307,6 +2466,54 @@ class KestrelClient : public CefClient,
       *value_json = result->GetString("value").ToString();
       return !value_json->empty();
     };
+
+    if (kind == "password-fill") {
+      auto callback_it = tab->pending_password_fill_callbacks.find(message_id);
+      auto url_it = tab->pending_password_fill_urls.find(message_id);
+      BridgeCallback callback = callback_it ==
+              tab->pending_password_fill_callbacks.end()
+          ? nullptr : callback_it->second;
+      const std::string expected_url = url_it ==
+              tab->pending_password_fill_urls.end()
+          ? "" : url_it->second;
+      if (callback_it != tab->pending_password_fill_callbacks.end())
+        tab->pending_password_fill_callbacks.erase(callback_it);
+      if (url_it != tab->pending_password_fill_urls.end())
+        tab->pending_password_fill_urls.erase(url_it);
+      if (!callback) return;
+
+      CefRefPtr<CefBrowser> browser = tab->Browser();
+      std::string value_json;
+      if (!browser || !browser->IsValid() || tab->loading ||
+          expected_url.empty() ||
+          browser->GetMainFrame()->GetURL().ToString() != expected_url ||
+          !extract_evaluate_value(&value_json)) {
+        RespondNativeError(callback,
+            "The login page changed before Kestrel could fill it.");
+        return;
+      }
+      CefRefPtr<CefValue> payload =
+          CefParseJSON(value_json, JSON_PARSER_RFC);
+      if (!payload || payload->GetType() != VTYPE_DICTIONARY) {
+        RespondNativeError(callback,
+            "Kestrel could not verify the login fields on this page.");
+        return;
+      }
+      CefRefPtr<CefDictionaryValue> result = payload->GetDictionary();
+      if (!result->GetBool("ok") || result->GetType("filled") != VTYPE_INT ||
+          result->GetInt("filled") < 1) {
+        RespondNativeError(callback,
+            "Kestrel could not find an empty matching login field on this page.");
+        return;
+      }
+      CefRefPtr<CefDictionaryValue> response = CefDictionaryValue::Create();
+      response->SetBool("ok", true);
+      response->SetInt("filled", result->GetInt("filled"));
+      CefRefPtr<CefValue> response_value = CefValue::Create();
+      response_value->SetDictionary(response);
+      callback->Success(CefWriteJSON(response_value, JSON_WRITER_DEFAULT));
+      return;
+    }
 
     if (kind == "visible-context") {
       const std::string request_id = tab->pending_context_request_id;
@@ -3015,10 +3222,21 @@ class KestrelClient : public CefClient,
     }
   }
 
+  void FailPendingNativePasswordFills(NativeUserBrowserTab& tab,
+                                     const std::string& message) {
+    for (const auto& pending : tab.pending_password_fill_callbacks) {
+      RespondNativeError(pending.second, message);
+    }
+    tab.pending_password_fill_callbacks.clear();
+    tab.pending_password_fill_urls.clear();
+  }
+
   void CloseUserBrowserView(NativeUserBrowserTab& tab) {
     if (tab.closing) return;
     tab.closing = true;
     tab.loading = false;
+    FailPendingNativePasswordFills(
+        tab, "The browser tab closed before Kestrel could fill the login.");
     if (!tab.pending_context_request_id.empty()) {
       SendBrowserBackendResponse(tab.pending_context_request_id, false, "",
                                  "Native Chromium browser tab closed.");
@@ -3819,6 +4037,8 @@ class KestrelClient : public CefClient,
   void OnNativeUserBrowserClosed(const std::string& tab_id, int browser_id) {
     NativeUserBrowserTab* tab = FindUserBrowserTab(tab_id);
     if (tab) {
+      FailPendingNativePasswordFills(
+          *tab, "The browser tab closed before Kestrel could fill the login.");
       tab->browser_closed = true;
       tab->browser_id = browser_id;
       tab->loading = false;
@@ -3943,6 +4163,22 @@ class KestrelClient : public CefClient,
           return true;
         }
         DispatchNativePasswordAction(type, password_id, callback);
+        return true;
+      }
+
+      if (type == "password-fill-page") {
+        if (request->GetType("passwordId") != VTYPE_STRING) {
+          RespondNativeError(callback, "Saved password ID is invalid.");
+          return true;
+        }
+        const std::string password_id =
+            request->GetString("passwordId").ToString();
+        if (password_id.empty() || password_id.size() > 128 ||
+            password_id.find('\0') != std::string::npos) {
+          RespondNativeError(callback, "Saved password ID is invalid.");
+          return true;
+        }
+        BeginNativePasswordFill(password_id, callback);
         return true;
       }
 

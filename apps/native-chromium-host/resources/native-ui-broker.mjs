@@ -26,7 +26,7 @@ if (!coreProfileInfo.isDirectory() || coreProfileInfo.isSymbolicLink() || corePr
 const browserPid = Number(argument("--browser-pid"));
 if (!Number.isSafeInteger(browserPid) || browserPid !== process.ppid) throw new Error("Native broker requires its owning browser.");
 const peerInspector = createRequire(import.meta.url)(join(resources, "native-peer.node"));
-const { NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES, NativeLoginCodeBrowserRequestSchema, parseNativeLoginCodeResult, NATIVE_COMMUNICATION_REQUEST_TYPES, RendererRequestSchema, CoreRequestSchema, BrowserBackendWireRequestSchema, isUserBrowserBackendWireRequest, nativeRequestTimeoutMs, NATIVE_READINESS_REQUEST_TYPES, NATIVE_PROVIDER_REQUEST_TYPES, NATIVE_PROVIDER_OPERATION_REQUEST_TYPES, NATIVE_PLUGIN_REQUEST_TYPES, NATIVE_WORKSPACE_REQUEST_TYPES, NATIVE_CONTEXT_ATTACHMENT_REQUEST_TYPES, NATIVE_MEMORY_RECOVERY_REQUEST_TYPES, NATIVE_DIAGNOSTIC_REQUEST_TYPES, NATIVE_LOCAL_BACKUP_REQUEST_TYPES, isNativeMemoryRecoveryInternalRequest } = await import("./native-ui-contracts.mjs");
+const { NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES, NativeLoginCodeBrowserRequestSchema, parseNativeLoginCodeResult, NATIVE_COMMUNICATION_REQUEST_TYPES, NATIVE_BROWSER_VAULT_REQUEST_TYPES, NATIVE_BROWSER_CANCELLABLE_REQUEST_TYPES, NativePasswordFillCredentialRequestSchema, RendererRequestSchema, CoreRequestSchema, BrowserBackendWireRequestSchema, isUserBrowserBackendWireRequest, nativeRequestTimeoutMs, NATIVE_READINESS_REQUEST_TYPES, NATIVE_PROVIDER_REQUEST_TYPES, NATIVE_PROVIDER_OPERATION_REQUEST_TYPES, NATIVE_PLUGIN_REQUEST_TYPES, NATIVE_WORKSPACE_REQUEST_TYPES, NATIVE_CONTEXT_ATTACHMENT_REQUEST_TYPES, NATIVE_MEMORY_RECOVERY_REQUEST_TYPES, NATIVE_DIAGNOSTIC_REQUEST_TYPES, NATIVE_LOCAL_BACKUP_REQUEST_TYPES, isNativeMemoryRecoveryInternalRequest } = await import("./native-ui-contracts.mjs");
 const MAX_FRAME = 1024 * 1024;
 const MAX_PENDING = 64;
 const key = randomBytes(32);
@@ -107,7 +107,12 @@ function send(socket, message) {
 	socket.write(Buffer.concat([header, bytes]));
 }
 function failPending(socket) {
-	for (const [id, request] of pending) if (request.socket === socket) { clearTimeout(request.timeout); pending.delete(id); cancelNativeHostOnClientLoss(id, request, writeCore); }
+	for (const [id, request] of pending) if (request.socket === socket) {
+		if (request.directHost && !request.cancellable) continue;
+		clearTimeout(request.timeout); pending.delete(id);
+		if (request.directHost) writeOwner(JSON.stringify({ kind: "host-cancel", id }));
+		else cancelNativeHostOnClientLoss(id, request, writeCore);
+	}
 	browserRelay.disconnect(socket);
 	loginCodeRelay.disconnect(socket);
 	if (socket === active) writeCore({ type: "native-login-code-disconnected" });
@@ -250,22 +255,35 @@ const server = createServer((socket) => {
         }
         if (message.kind === "native-login-code-response") { loginCodeRelay.response(socket, message); continue; }
         if (message.kind === "browser-backend-response") { browserRelay.response(socket, message); continue; }
-				if (message.kind === "cancel-request") { cancelNativeHostByUiRequest(pending, socket, message.id, writeCore); continue; }
+				if (message.kind === "cancel-request") {
+					let cancelled = false;
+					for (const [id, request] of pending) if (request.socket === socket && request.uiId === message.id && request.directHost && request.cancellable) {
+						clearTimeout(request.timeout); pending.delete(id);
+						writeOwner(JSON.stringify({ kind: "host-cancel", id }));
+						send(socket, { kind: "response", id: request.uiId, response: { ok: false, error: "The protected browser vault request was cancelled." } });
+						cancelled = true;
+					}
+					if (!cancelled) cancelNativeHostByUiRequest(pending, socket, message.id, writeCore);
+					continue;
+				}
 				if (message.kind !== "request" || typeof message.id !== "string" || message.id.length > 100 || pending.size >= MAX_PENDING) { socket.destroy(); return; }
 				const parsed = RendererRequestSchema.safeParse(message.request);
-				if (!parsed.success) { send(socket, { kind: "response", id: message.id, response: { ok: false, error: "Invalid Kestrel request." } }); continue; }
-				if (isNativeMemoryRecoveryInternalRequest(parsed.data.type)) { send(socket, { kind: "response", id: message.id, response: { ok: false, error: "Invalid Kestrel request." } }); continue; }
-				if (["get-system-state", "get-default-browser-status", "set-default-browser", "set-launch-at-login", "request-microphone-access"].includes(parsed.data.type)) {
+				const internalPasswordFill = NativePasswordFillCredentialRequestSchema.safeParse(message.request);
+				if (!parsed.success && !internalPasswordFill.success) { send(socket, { kind: "response", id: message.id, response: { ok: false, error: "Invalid Kestrel request." } }); continue; }
+				const request = parsed.success ? parsed.data : internalPasswordFill.data;
+				if (isNativeMemoryRecoveryInternalRequest(request.type)) { send(socket, { kind: "response", id: message.id, response: { ok: false, error: "Invalid Kestrel request." } }); continue; }
+				if (["get-system-state", "get-default-browser-status", "set-default-browser", "set-launch-at-login", "request-microphone-access"].includes(request.type) || NATIVE_BROWSER_VAULT_REQUEST_TYPES.has(request.type)) {
 					const id = `host-${++sequence}`;
-					const timeout = setTimeout(() => { pending.delete(id); send(socket, { kind: "response", id: message.id, response: { ok: false, error: parsed.data.type === "set-default-browser" ? "The default-browser request timed out; its outcome is uncertain. Check System Settings before retrying." : "The native desktop did not respond." } }); }, nativeRequestTimeoutMs(parsed.data, "broker"));
-					pending.set(id, { socket, uiId: message.id, timeout });
-					process.stdout.write(JSON.stringify({ kind: "host-request", id, request: parsed.data }) + "\n"); continue;
+					const cancellable = NATIVE_BROWSER_CANCELLABLE_REQUEST_TYPES.has(request.type);
+					const timeout = setTimeout(() => { pending.delete(id); if (cancellable) writeOwner(JSON.stringify({ kind: "host-cancel", id })); send(socket, { kind: "response", id: message.id, response: { ok: false, error: request.type === "set-default-browser" ? "The default-browser request timed out; its outcome is uncertain. Check System Settings before retrying." : cancellable ? "The native desktop request timed out." : "The native desktop operation timed out; its outcome is uncertain. Check its status before retrying." } }); }, nativeRequestTimeoutMs(request, "broker"));
+					pending.set(id, { socket, uiId: message.id, timeout, directHost: true, cancellable });
+					process.stdout.write(JSON.stringify({ kind: "host-request", id, request }) + "\n"); continue;
 				}
-				const hostRequest = NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(parsed.data.type) || NATIVE_COMMUNICATION_REQUEST_TYPES.has(parsed.data.type) || NATIVE_READINESS_REQUEST_TYPES.has(parsed.data.type) || NATIVE_PROVIDER_REQUEST_TYPES.has(parsed.data.type) || NATIVE_PLUGIN_REQUEST_TYPES.has(parsed.data.type) || NATIVE_WORKSPACE_REQUEST_TYPES.has(parsed.data.type) || NATIVE_CONTEXT_ATTACHMENT_REQUEST_TYPES.has(parsed.data.type) || NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(parsed.data.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(parsed.data.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(parsed.data.type);
-				if (!hostRequest && !CoreRequestSchema.safeParse(parsed.data).success) {
-					if (!reportedUnsupported.has(parsed.data.type)) {
-						reportedUnsupported.add(parsed.data.type);
-						process.stderr.write("KESTREL_NATIVE_UNSUPPORTED_REQUEST " + parsed.data.type + "\n");
+				const hostRequest = NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(request.type) || NATIVE_COMMUNICATION_REQUEST_TYPES.has(request.type) || NATIVE_READINESS_REQUEST_TYPES.has(request.type) || NATIVE_PROVIDER_REQUEST_TYPES.has(request.type) || NATIVE_PLUGIN_REQUEST_TYPES.has(request.type) || NATIVE_WORKSPACE_REQUEST_TYPES.has(request.type) || NATIVE_CONTEXT_ATTACHMENT_REQUEST_TYPES.has(request.type) || NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(request.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(request.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(request.type);
+				if (!hostRequest && !CoreRequestSchema.safeParse(request).success) {
+					if (!reportedUnsupported.has(request.type)) {
+						reportedUnsupported.add(request.type);
+						process.stderr.write("KESTREL_NATIVE_UNSUPPORTED_REQUEST " + request.type + "\n");
 					}
 					send(socket, { kind: "response", id: message.id, response: { ok: false, error: "This native desktop operation is not connected yet." } }); continue;
 				}
@@ -275,11 +293,11 @@ const server = createServer((socket) => {
           const entry = pending.get(id); if (!entry) return;
           if (entry.cancellable) {
             cancelNativeHostOnClientLoss(id, entry, writeCore);
-            entry.timeout = setTimeout(() => { if (!pending.delete(id)) return; send(socket, { kind: "response", id: message.id, response: { ok: false, error: entry.workspaceOperation ? "Project selection timed out. Check projects before trying again." : entry.repairOperation ? "The memory repair timed out. Check memory processing before trying again." : entry.providerOperation ? "The provider operation timed out. Check its connection status before retrying." : entry.fileRequest ? "The file request timed out. Check whether the file was saved before retrying." : "The plugin operation timed out and its outcome is uncertain. Check installed plugins before retrying." } }); }, 8_000);
+			entry.timeout = setTimeout(() => { if (!pending.delete(id)) return; send(socket, { kind: "response", id: message.id, response: { ok: false, error: entry.workspaceOperation ? "Project selection timed out. Check projects before trying again." : entry.repairOperation ? "The memory repair timed out. Check memory processing before trying again." : entry.providerOperation ? "The provider operation timed out. Check its connection status before retrying." : entry.fileRequest ? "The file request timed out. Check whether the file was saved before trying again." : "The plugin operation timed out and its outcome is uncertain. Check installed plugins before retrying." } }); }, 8_000);
           } else { pending.delete(id); send(socket, { kind: "response", id: message.id, response: { ok: false, error: "Kestrel Core response timed out. Check the task before retrying." } }); }
-        }, ["select-workspace-folder", "reconnect-workspace-project", "select-context-files"].includes(parsed.data.type) ? 10 * 60_000 + 30_000 : nativeRequestTimeoutMs(parsed.data, "broker"));
-				pending.set(id, { socket, uiId: message.id, timeout, repairOperation: NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(parsed.data.type), workspaceOperation: ["select-workspace-folder", "reconnect-workspace-project"].includes(parsed.data.type), cancellable: ["select-workspace-folder", "reconnect-workspace-project"].includes(parsed.data.type) || NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(parsed.data.type) || NATIVE_COMMUNICATION_REQUEST_TYPES.has(parsed.data.type) || NATIVE_PLUGIN_REQUEST_TYPES.has(parsed.data.type) || NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(parsed.data.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(parsed.data.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(parsed.data.type) || NATIVE_PROVIDER_OPERATION_REQUEST_TYPES.has(parsed.data.type), providerOperation: NATIVE_PROVIDER_OPERATION_REQUEST_TYPES.has(parsed.data.type), fileRequest: NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(parsed.data.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(parsed.data.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(parsed.data.type) });
-				core.stdin.write(JSON.stringify({ type: hostRequest ? "host-request" : "request", id, request: parsed.data }) + "\n");
+        }, ["select-workspace-folder", "reconnect-workspace-project", "select-context-files"].includes(request.type) ? 10 * 60_000 + 30_000 : nativeRequestTimeoutMs(request, "broker"));
+				pending.set(id, { socket, uiId: message.id, timeout, repairOperation: NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(request.type), workspaceOperation: ["select-workspace-folder", "reconnect-workspace-project"].includes(request.type), cancellable: ["select-workspace-folder", "reconnect-workspace-project"].includes(request.type) || NATIVE_EMBEDDING_RECOVERY_REQUEST_TYPES.has(request.type) || NATIVE_COMMUNICATION_REQUEST_TYPES.has(request.type) || NATIVE_PLUGIN_REQUEST_TYPES.has(request.type) || NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(request.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(request.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(request.type) || NATIVE_PROVIDER_OPERATION_REQUEST_TYPES.has(request.type), providerOperation: NATIVE_PROVIDER_OPERATION_REQUEST_TYPES.has(request.type), fileRequest: NATIVE_MEMORY_RECOVERY_REQUEST_TYPES.has(request.type) || NATIVE_DIAGNOSTIC_REQUEST_TYPES.has(request.type) || NATIVE_LOCAL_BACKUP_REQUEST_TYPES.has(request.type) });
+				core.stdin.write(JSON.stringify({ type: hostRequest ? "host-request" : "request", id, request }) + "\n");
 			}
 		}
 	});
