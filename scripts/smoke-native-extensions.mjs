@@ -17,6 +17,12 @@ function phase(message) {
 	console.log(`[native-extension-smoke +${Date.now() - startedAt}ms] ${message}`);
 }
 
+function hostDiagnostic() {
+	const exit = `exitCode=${child?.exitCode ?? "running"}, signal=${child?.signalCode ?? "none"}`;
+	const recentOutput = output.slice(-16 * 1024);
+	return `Native host ${exit}. Captured output:\n${recentOutput || "<empty>"}`;
+}
+
 async function withTimeout(promise, milliseconds, label) {
 	let timer;
 	try {
@@ -58,7 +64,10 @@ try {
   ], { stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.on("data", bytes => output += bytes);
   child.stderr.on("data", bytes => output += bytes);
-  const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+  const exited = new Promise(resolve => child.once("exit", (code, signal) => {
+    phase(`native host exited (code=${code ?? "none"}, signal=${signal ?? "none"})`);
+    resolve({ code, signal });
+  }));
   let endpoint;
   phase("waiting for DevToolsActivePort");
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -72,12 +81,22 @@ try {
   assert(endpoint, output);
   phase("connecting to native Chromium over CDP");
   browser = await withTimeout(chromium.connectOverCDP(endpoint), 30_000, "Playwright CDP connection");
+  browser.on("disconnected", () => phase("Playwright CDP connection disconnected"));
   const context = browser.contexts()[0];
+  if (!context) throw new Error(`Native Chromium exposed no browser context. ${hostDiagnostic()}`);
   // This is a standalone Node script, so Playwright's test-runner timeout is
   // absent. Bound locator, navigation, and context event waits explicitly.
   context.setDefaultTimeout(10_000);
   context.setDefaultNavigationTimeout(15_000);
-  const page = context.pages()[0] ?? await context.newPage();
+  let page = context.pages()[0];
+  if (!page) {
+    phase("waiting for the native extension workbench page");
+    try {
+      page = await context.waitForEvent("page");
+    } catch (error) {
+      throw new Error(`Native extension workbench did not create its initial page. ${hostDiagnostic()}`, { cause: error });
+    }
+  }
   phase("checking Chrome extensions manager and sandboxed processes");
   await page.waitForURL("chrome://extensions/");
   await page.locator("extensions-manager").waitFor();
@@ -137,7 +156,11 @@ try {
   console.log("Native extensions passed: Chrome manager, MV3 content script, service worker messaging, storage, extension page, popup lifetime, bridge isolation, sandbox and clean shutdown.");
 } finally {
   phase("cleaning up the isolated fixture");
-  if (browser) await withTimeout(browser.close(), 5_000, "Playwright connection cleanup").catch(error => phase(error.message));
+  if (browser?.isConnected()) {
+    await withTimeout(browser.close(), 5_000, "Playwright connection cleanup").catch(error => phase(error.message));
+  } else if (browser) {
+    phase("skipping cleanup for a disconnected Playwright browser");
+  }
   if (child && child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
     await withTimeout(new Promise(resolve => child.once("exit", resolve)), 5_000, "native host process cleanup").catch(error => phase(error.message));
