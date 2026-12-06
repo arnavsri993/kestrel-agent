@@ -864,6 +864,47 @@ describe("native first-party browser adapter", () => {
 		expect(getFrame).toHaveBeenCalledTimes(1);
 	});
 
+	it("fills an active HTTPS document through a document-bound isolated script", async () => {
+		const { chrome, tabs } = makeChrome();
+		tabs[0].url = "https://example.com/account";
+		const frame = { documentId: "document-one", documentLifecycle: "active", url: tabs[0].url };
+		const getFrame = vi.fn(async () => frame);
+		let serializedArgs: unknown;
+		const executeScript = vi.fn(async (options: { args: unknown[] }) => {
+			serializedArgs = structuredClone(options.args);
+			return [{ frameId: 0, documentId: frame.documentId, result: { ok: true, filled: 2 } }];
+		});
+		Object.assign(chrome, {
+			windows: { ...chrome.windows, getLastFocused: vi.fn(async () => ({ id: 7, focused: true })) },
+			webNavigation: { getFrame },
+			scripting: { executeScript },
+		});
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		const profile = { email: "mira@example.test", "given-name": "Mira" };
+		const response = await adapter.fillAutofillProfile(profile, { type: "autofill-profile-fill" }, sender);
+		expect(response).toEqual({ ok: true, filled: 2 });
+		expect(executeScript.mock.calls[0]?.[0]).toMatchObject({
+			target: { tabId: 11, documentIds: ["document-one"] },
+			world: "ISOLATED",
+		});
+		expect(serializedArgs).toEqual([{ email: "mira@example.test", "given-name": "Mira" }, "https://example.com"]);
+		expect(getFrame).toHaveBeenCalledTimes(2);
+		expect(profile).toEqual({ email: "mira@example.test", "given-name": "Mira" });
+	});
+
+	it("refuses a changed or insecure page before filling and clears the parsed profile copy", async () => {
+		const { chrome, tabs } = makeChrome();
+		tabs[0].url = "http://example.com/account";
+		const executeScript = vi.fn();
+		Object.assign(chrome, {
+			windows: { ...chrome.windows, getLastFocused: vi.fn(async () => ({ id: 7, focused: true })) },
+			scripting: { executeScript },
+		});
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		await expect(adapter.fillAutofillProfile({ email: "mira@example.test" }, { type: "autofill-profile-fill" }, sender)).rejects.toThrow(/HTTPS/);
+		expect(executeScript).not.toHaveBeenCalled();
+	});
+
 	it("rejects stale tool IDs when Chrome reuses numeric tab IDs after restart", async () => {
 		const { chrome, tabs, session } = makeChrome();
 		const adapter = createBrowserAdapter(chrome, { uiUrl });

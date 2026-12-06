@@ -30,6 +30,7 @@ function matchesSearch(entry: PasswordEntrySummary, search: string): boolean {
 export function PasswordSettings({ browser }: { browser: UserBrowserController }) {
 	const settings = browser.state?.settings;
 	const [profile, setProfile] = useState<AutofillProfile>({});
+	const [profileDirty, setProfileDirty] = useState(false);
 	const [entries, setEntries] = useState<PasswordEntrySummary[]>([]);
 	const [usernameDrafts, setUsernameDrafts] = useState<Record<string, string>>({});
 	const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
@@ -55,6 +56,7 @@ export function PasswordSettings({ browser }: { browser: UserBrowserController }
 		if (!profileResponse.ok || !("autofillProfile" in profileResponse))
 			throw new Error(responseError(profileResponse));
 		setProfile(profileResponse.autofillProfile);
+		setProfileDirty(false);
 		const response = await window.kestrel.request({ type: "password-list" });
 		if (!response.ok) throw new Error(responseError(response));
 		const chromiumManaged = "passwordBackend" in response && response.passwordBackend === "chromium";
@@ -156,9 +158,21 @@ export function PasswordSettings({ browser }: { browser: UserBrowserController }
 			const response = await window.kestrel.request({ type: "autofill-profile-save", profile: clear ? {} : profile });
 			if (!response.ok) throw new Error(responseError(response));
 			if ("autofillProfile" in response) setProfile(response.autofillProfile);
+			setProfileDirty(false);
 			setNotice(clear ? "Saved form info removed." : "Form info saved securely on this Mac.");
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "Form info could not be saved.");
+		} finally { setBusy(""); }
+	}
+
+	async function fillSavedInfo() {
+		begin("fill-profile");
+		try {
+			const response = await window.kestrel.request({ type: "autofill-profile-fill" });
+			if (!response.ok) throw new Error(responseError(response));
+			setNotice("Filled saved info into matching empty fields on the active HTTPS page.");
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "Saved info could not be filled.");
 		} finally { setBusy(""); }
 	}
 
@@ -188,7 +202,7 @@ export function PasswordSettings({ browser }: { browser: UserBrowserController }
 			</div>}
 			<div className="password-settings-group" aria-labelledby="personal-info-title">
 				<h3 id="personal-info-title">Personal info</h3>
-				{nativePasswordManager ? <p>Saved form info is protected by Kestrel's local vault. Automatic field suggestions and autofill are still being migrated.</p> : <>
+				{nativePasswordManager ? <p>Saved form info is protected by Kestrel's local vault. Automatic suggestions are still being migrated; use the explicit fill action below.</p> : <>
 					{toggle("autofillProfileEnabled", "Autofill personal info", "Offer saved name, address, contact details, and birthday on supported fields.")}
 					{toggle("autoSaveFormInfo", "Remember submitted form info", settings.autofillProfileEnabled ? "Store details entered in supported forms in protected storage on this Mac." : "Turn on personal-info autofill before Kestrel can remember form details.", !settings.autofillProfileEnabled)}
 				</>}
@@ -196,9 +210,10 @@ export function PasswordSettings({ browser }: { browser: UserBrowserController }
 			{error ? <p className="password-settings-message error" role="alert">{error}</p> : null}
 			{notice ? <p className="password-settings-message success" role="status">{notice}</p> : null}
 
-				<details className="password-entry-card password-profile-card"><summary>Saved personal info</summary><p>{nativePasswordManager ? "Edit details stored in Kestrel's encrypted local vault. Automatic form filling is not connected yet." : "Edit the details Kestrel can fill. Blank fields are skipped."}</p>
+				{nativePasswordManager && <div className="password-settings-group"><h3>Fill saved info</h3><p>Save your details first. Kestrel fills only matching, empty autocomplete fields on the active HTTPS page.</p><button type="button" className="button quiet-action-link" onClick={() => void fillSavedInfo()} disabled={Boolean(busy) || profileDirty || !Object.values(profile).some((value) => typeof value === "string" && value.trim())}>{busy === "fill-profile" ? "Filling…" : "Fill matching empty fields"}</button></div>}
+				<details className="password-entry-card password-profile-card"><summary>Saved personal info</summary><p>{nativePasswordManager ? "Edit details stored in Kestrel's encrypted local vault. Save your edits before using the explicit fill action." : "Edit the details Kestrel can fill. Blank fields are skipped."}</p>
 				<form onSubmit={(event) => { event.preventDefault(); void saveProfile(); }} className="autofill-profile-grid">
-					{([ ["name", "Full name"], ["given-name", "First name"], ["additional-name", "Middle name"], ["family-name", "Last name"], ["email", "Email"], ["tel", "Phone"], ["organization", "Company"], ["bday", "Birthday"], ["address-line1", "Street address"], ["address-line2", "Apartment / suite"], ["address-level2", "City"], ["address-level1", "State / province"], ["postal-code", "ZIP / postal code"], ["country", "Country code"], ["country-name", "Country"], ["street-address", "Full address"], ["address-line3", "Address line 3"], ["bday-day", "Birth day"], ["bday-month", "Birth month"], ["bday-year", "Birth year"] ] as const).map(([key, label]) => <label key={key}><span>{label}</span><input type={key === "bday" ? "date" : key === "email" ? "email" : "text"} autoComplete="off" maxLength={500} value={profile[key] || ""} onChange={(event) => setProfile((previous) => ({ ...previous, [key]: event.target.value }))} /></label>)}
+					{([ ["name", "Full name"], ["given-name", "First name"], ["additional-name", "Middle name"], ["family-name", "Last name"], ["email", "Email"], ["tel", "Phone"], ["organization", "Company"], ["bday", "Birthday"], ["address-line1", "Street address"], ["address-line2", "Apartment / suite"], ["address-level2", "City"], ["address-level1", "State / province"], ["postal-code", "ZIP / postal code"], ["country", "Country code"], ["country-name", "Country"], ["street-address", "Full address"], ["address-line3", "Address line 3"], ["bday-day", "Birth day"], ["bday-month", "Birth month"], ["bday-year", "Birth year"] ] as const).map(([key, label]) => <label key={key}><span>{label}</span><input type={key === "bday" ? "date" : key === "email" ? "email" : "text"} autoComplete="off" maxLength={500} value={profile[key] || ""} onChange={(event) => { setProfileDirty(true); setProfile((previous) => ({ ...previous, [key]: event.target.value })); }} /></label>)}
 					<button type="submit" disabled={Boolean(busy)}>Save info</button><button type="button" disabled={Boolean(busy)} onClick={() => void saveProfile(true)}>Clear saved info</button>
 				</form>
 			</details>

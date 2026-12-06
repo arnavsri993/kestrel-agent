@@ -1,4 +1,4 @@
-import { UserBrowserSettingsSchema, UserBrowserPageContextSchema, RendererRequestSchema } from "../../../../packages/shared-types/src/contracts.ts";
+import { AutofillProfileSchema, UserBrowserSettingsSchema, UserBrowserPageContextSchema, RendererRequestSchema } from "../../../../packages/shared-types/src/contracts.ts";
 import { NativeLoginCodeBrowserRequestSchema } from "../../../../packages/shared-types/src/native-login-code.ts";
 import { loginCodeField } from "./login-code-fields.mjs";
 import { capturePageContext } from "./page-context.mjs";
@@ -7,6 +7,7 @@ import { createNativeHomeSettingsTransfer } from "./home-settings-transfer.mjs";
 import { createNativeBookmarkTransfer } from "./bookmark-transfer.mjs";
 import { createNativeHistoryTransfer, NATIVE_HISTORY_SYNC_STATUS_KEY, NATIVE_IMPORTED_HISTORY_KEY, normalizeNativeHistory } from "./history-transfer.mjs";
 import { isNativeBrowserSettingsUrl } from "../../../../packages/shared-types/src/native-browser-settings.ts";
+import { fillAutofillProfileInPage } from "./profile-autofill.mjs";
 
 const TAB_IDS_KEY = "kestrel.native.browser.tabIds.v1";
 const SETTINGS_KEY = "kestrel.native.browser.settings.v1";
@@ -46,6 +47,7 @@ const SUPPORTED = new Set([
 	"browser-pin-tab", "browser-mute-tab", "browser-duplicate-tab", "browser-move-tab",
 	...BOOKMARK_REQUESTS, ...BOOKMARK_TRANSFER_REQUESTS, ...HISTORY_TRANSFER_REQUESTS, "browser-clear-history",
 	"browser-list-extensions", "browser-cancel-download",
+	"autofill-profile-fill",
 	"browser-update-settings", ...HOME_TRANSFER_REQUESTS,
 	"browser-get-context",
 ]);
@@ -676,6 +678,56 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 		signal?.throwIfAborted();
 		return UserBrowserPageContextSchema.parse(result.result.context);
 	}
+	async function fillAutofillProfile(profileValue, input, sender, signal) {
+		const parsed = AutofillProfileSchema.safeParse(profileValue);
+		if (!parsed.success) throw new Error("Saved form info is unavailable.");
+		const profile = parsed.data;
+		try {
+			if (input?.fieldId) throw new Error("Fill saved info from the native settings panel to choose matching fields.");
+			signal?.throwIfAborted();
+			const [window, tabs] = await Promise.all([
+				invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+				invoke(chromeApi.tabs, "query", { active: true, lastFocusedWindow: true }),
+			]);
+			const tab = tabs?.[0];
+			if (!window?.focused || !Number.isInteger(window.id) || !tab || tab.windowId !== window.id ||
+				!tab.active || tab.incognito || tab.discarded || tab.status !== "complete" ||
+				tab.pendingUrl || typeof tab.url !== "string")
+				throw new Error("Select a loaded HTTPS page in the active Kestrel window before filling saved info.");
+			let origin;
+			try {
+				const url = new URL(tab.url);
+				if (url.protocol !== "https:" || url.username || url.password || url.origin === "null") throw new Error();
+				origin = url.origin;
+			} catch { throw new Error("Saved form info can only be filled on the active HTTPS page."); }
+			const frame = await invoke(chromeApi.webNavigation, "getFrame", { tabId: tab.id, frameId: 0 });
+			signal?.throwIfAborted();
+			if (!frame?.documentId || frame.documentLifecycle !== "active" || frame.url !== tab.url)
+				throw new Error("The page changed before Kestrel could fill saved info.");
+			const results = await invoke(chromeApi.scripting, "executeScript", {
+				target: { tabId: tab.id, documentIds: [frame.documentId] },
+				world: "ISOLATED", func: fillAutofillProfileInPage,
+				args: [profile, origin],
+			});
+			signal?.throwIfAborted();
+			const [currentWindow, currentTab, currentFrame] = await Promise.all([
+				invoke(chromeApi.windows, "getLastFocused", { windowTypes: ["normal"] }),
+				invoke(chromeApi.tabs, "get", tab.id),
+				invoke(chromeApi.webNavigation, "getFrame", { tabId: tab.id, frameId: 0 }),
+			]);
+			const result = results?.[0];
+			if (!currentWindow?.focused || currentWindow.id !== window.id || !currentTab?.active ||
+				currentTab.windowId !== window.id || currentTab.url !== tab.url || currentTab.pendingUrl ||
+				currentFrame?.documentId !== frame.documentId || currentFrame.documentLifecycle !== "active" ||
+				currentFrame.url !== frame.url || results?.length !== 1 || result.frameId !== 0 ||
+				result.documentId !== frame.documentId || result.result?.ok !== true ||
+				!Number.isSafeInteger(result.result.filled) || result.result.filled < 1)
+				throw new Error("No matching empty fields could be filled, or the page changed during the operation.");
+			return { ok: true, filled: result.result.filled };
+		} finally {
+			for (const key of Object.keys(profile)) profile[key] = "";
+		}
+	}
 	async function loginCode(input, signal) {
 		// Keep all errors static: neither page content nor the code enters logs.
 		try {
@@ -895,5 +947,5 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 		focusedWindowId = window.id;
 		return { tabId: tab.id, windowId: window.id };
 	}
-	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, openExternalUrl, openNativeWindow };
+	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, fillAutofillProfile, openExternalUrl, openNativeWindow };
 }

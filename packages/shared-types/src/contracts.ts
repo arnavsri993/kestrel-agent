@@ -5566,6 +5566,7 @@ export type RendererResponse =
 	| { ok: true; workspaceFiles: SelectedAttachment[] }
 	| { ok: true; microphoneAccess: boolean }
 	| { ok: true; autofillProfile: AutofillProfile }
+	| { ok: true; filled: number }
 	| {
 			ok: true;
 			passwords: PasswordEntrySummary[];

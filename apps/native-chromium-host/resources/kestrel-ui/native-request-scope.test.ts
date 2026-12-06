@@ -13,11 +13,13 @@ describe("renderer native request scopes", () => {
 		const firstGoogle = firstPort.begin({ type: "oauth-google-connect" });
 		const firstSecrets = firstPort.begin({ type: "external-secret-sync" });
 		const firstAgent = firstPort.begin({ type: "runtime-run-agent" });
+		const firstAutofill = firstPort.begin({ type: "autofill-profile-fill" });
 		const secondPlugin = secondPort.begin({ type: "plugin-remove-installed" });
 
 		expect(firstPlugin.signal?.aborted).toBe(false);
 		expect(firstRecovery.signal?.aborted).toBe(false);
 		expect(firstAgent.signal).toBeUndefined();
+		expect(firstAutofill.signal?.aborted).toBe(false);
 		expect(secondPlugin.signal?.aborted).toBe(false);
 
 		firstPort.close();
@@ -30,9 +32,16 @@ describe("renderer native request scopes", () => {
 		expect(firstGoogle.signal?.aborted).toBe(true);
 		expect(firstSecrets.signal?.aborted).toBe(true);
 		expect(firstAgent.signal).toBeUndefined();
+		expect(firstAutofill.signal?.aborted).toBe(true);
 		expect(secondPlugin.signal?.aborted).toBe(false);
 		secondPort.close();
 		expect(secondPlugin.signal?.aborted).toBe(true);
+	});
+
+	it("immediately aborts a page fill registered after its UI port has closed", () => {
+		const port = createNativeRequestScope();
+		port.close();
+		expect(port.begin({ type: "autofill-profile-fill" }).signal?.aborted).toBe(true);
 	});
 
 	it("immediately aborts cancellable work registered after its port has closed", () => {

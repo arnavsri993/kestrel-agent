@@ -6,6 +6,7 @@ import { RendererRequestSchema } from "../../../../packages/shared-types/src/con
 import { NativeLoginCodeBrowserRequestSchema } from "../../../../packages/shared-types/src/native-login-code.ts";
 import { BrowserBackendWireRequestSchema } from "../../../core-service/src/browser-backend-wire.ts";
 import { nativeRendererFrameFits } from "../../../../packages/shared-types/src/native-request-frame.ts";
+import { fillNativeAutofillProfile } from "./native-autofill-fill.mjs";
 
 const ui = new Set();
 const origin = new URL(chrome.runtime.getURL(""));
@@ -37,7 +38,9 @@ chrome.runtime.onConnect.addListener((port) => {
 			const parsed = RendererRequestSchema.safeParse(message.request);
 			if (!parsed.success) throw new Error("Invalid Kestrel request.");
 			owned = scope.begin(parsed.data);
-			response = browser.handles(parsed.data.type) ? await browser.request(parsed.data, sender) : await core.request(parsed.data, { signal: owned.signal });
+			if (parsed.data.type === "autofill-profile-fill") {
+				response = await fillNativeAutofillProfile({ core, browser, request: parsed.data, sender, signal: owned.signal });
+			} else response = browser.handles(parsed.data.type) ? await browser.request(parsed.data, sender) : await core.request(parsed.data, { signal: owned.signal });
 		}
 		catch (error) { response = { ok: false, error: error instanceof Error ? error.message : "Kestrel could not complete this request." }; }
 		finally { owned?.done(); --count; }
