@@ -31,6 +31,34 @@ async function fixture(t) {
       await writeFile(join(root, `${kind}.json`), proof);
       artifacts.push({ kind, path: `${kind}.json`, sha256: sha(proof) });
     }
+    if (gate === "native-desktop-computer-use") {
+      const kind = "native-desktop-computer-use-canary";
+      const phases = [
+        "fresh-profile-default-off",
+        "loopback-stub-configured-through-product-settings",
+        "explicit-product-enable-and-native-permission-readiness",
+        "single-human-approved-native-click-and-fresh-dom-proof",
+        "agent-post-action-native-capture-and-model-image-delivery",
+        "product-ui-disable-and-fail-closed-capture",
+        "same-profile-restart-remains-off",
+      ].map(phase => ({ phase, passed: true }));
+      const proof = Buffer.from(JSON.stringify({
+        version: 1, kind, scope: "approved-single-click-with-model-images", result: "passed",
+        candidateSha256, candidateSha256After: candidateSha256,
+        provider: { kind: "Deterministic Ollama-compatible image stub", bind: "127.0.0.1", requestBodiesLogged: false,
+          externalImageTransmission: false, visionInferenceTested: false, localCompletionRequests: 4,
+          advertisedToolNames: ["computer.act", "computer.screenshot"] },
+        phases,
+        approval: { required: true, approvalDecision: "approved_once", outcome: "verified" },
+        clickPlan: { insideDisplayAndFrontmostWindow: true },
+        fixtureBeforeAction: { count: "0" }, fixtureAfterAction: { count: "1", trusted: true },
+        freshCapture: { distinct: true, agentRequested: true, imageReturnedToReceipt: false },
+        encryptedScreenshotPersistence: { screenshotRowsProtected: true, idempotencyRowsProtected: true, sampledPngFragmentsAbsentFromRawBytes: true },
+        cleanup: { ownedProcessStopped: true, generatedProfileRemoved: true, forcedStop: false },
+      }));
+      await writeFile(join(root, `${kind}.json`), proof);
+      artifacts.push({ kind, path: `${kind}.json`, sha256: sha(proof) });
+    }
     if (gate === "native-app-update") {
       const kind = "native-app-update-canary";
       const proof = Buffer.from(JSON.stringify({ version: 1, kind, gate, result: "passed", candidateSha256, candidateSha256After: candidateSha256, previousCandidateSha256: "a".repeat(64), previousVersion: "1", installedVersion: "2", checks: Object.fromEntries(["isolatedProfile", "developerIdSignedBoth", "notarizedBoth", "sameSigningTeam", "nativeRuntimeBoth", "signatureVerified", "httpsFeed", "orderlyQuit", "cleanRestart", "profileContinuity", "vaultReadback", "candidateInstalled"].map(key => [key, true])) }));
@@ -166,6 +194,46 @@ for (const gate of ["native-local-vault", "native-browser-local-vault"]) test(`r
   const bytes = Buffer.from(JSON.stringify(wrapper)); await writeFile(wrapperPath, bytes);
   f.manifest.gates[gate].sha256 = sha(bytes); await f.save();
   assert((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems.some(p => p.includes(`${gate}: expected exactly one`)));
+});
+test("requires a complete candidate-bound native desktop computer-use canary", async t => {
+  const f = await fixture(t);
+  const gate = "native-desktop-computer-use";
+  const wrapperPath = join(f.root, `${gate}.json`);
+  const wrapper = JSON.parse(await readFile(wrapperPath));
+  const artifact = wrapper.artifacts.find(item => item.kind === `${gate}-canary`);
+  const proofPath = join(f.root, artifact.path);
+  const original = JSON.parse(await readFile(proofPath));
+  async function setProof(proof) {
+    const proofBytes = Buffer.from(JSON.stringify(proof));
+    await writeFile(proofPath, proofBytes);
+    artifact.sha256 = sha(proofBytes);
+    const wrapperBytes = Buffer.from(JSON.stringify(wrapper));
+    await writeFile(wrapperPath, wrapperBytes);
+    f.manifest.gates[gate].sha256 = sha(wrapperBytes);
+    await f.save();
+  }
+  for (const mutate of [
+    proof => { proof.scope = "default-off-restart-only-no-capture-or-input"; },
+    proof => { proof.candidateSha256After = "0".repeat(64); },
+    proof => { proof.phases = proof.phases.filter(phase => phase.phase !== "single-human-approved-native-click-and-fresh-dom-proof"); },
+    proof => { proof.provider.externalImageTransmission = true; },
+    proof => { proof.approval.approvalDecision = "approved_automatically"; },
+    proof => { proof.fixtureAfterAction.count = "2"; },
+    proof => { proof.cleanup.generatedProfileRemoved = false; },
+  ]) {
+    const proof = structuredClone(original);
+    mutate(proof);
+    await setProof(proof);
+    assert((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems.some(problem => problem.startsWith(`${gate}:`)));
+  }
+  await setProof(original);
+  assert.deepEqual((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems, []);
+  wrapper.artifacts = wrapper.artifacts.filter(item => item.kind !== `${gate}-canary`);
+  const wrapperBytes = Buffer.from(JSON.stringify(wrapper));
+  await writeFile(wrapperPath, wrapperBytes);
+  f.manifest.gates[gate].sha256 = sha(wrapperBytes);
+  await f.save();
+  assert((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems.some(problem => problem.includes(`${gate}: expected exactly one`)));
 });
 test("rejects missing gates and an incorrect candidate", async t => {
   const f = await fixture(t);

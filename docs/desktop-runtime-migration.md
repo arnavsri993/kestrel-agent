@@ -511,7 +511,11 @@ Still required before retiring Electron:
   spam); profile-sealed bootstrap is proven for development/cutover
 - Remaining desktop command surface beyond isolated
   act/screenshot/viewport/upload and visible snapshot/act/screenshot
-  (autofill parity, desktop computer use, etc.) on CEF
+  (autofill parity and related tools) on CEF
+- Candidate-bound whole-desktop computer-use acceptance: one human-approved
+  fixture click, a fresh post-action image delivered to the local model,
+  encrypted screenshot persistence, fail-closed opt-out, restart and cleanup.
+  The automated three-start default-off receipt does not satisfy this gate.
 - Production Developer ID signing + notarization (`check:native-signing`)
 - Retargeted desktop smokes against the native binary on a durable profile
 - Live acceptance of the profile transfer design above on a real dual-profile

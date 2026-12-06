@@ -14,7 +14,7 @@ export const RETIREMENT_GATES = Object.freeze([
   "native-durable-browser-library", "native-download-capture", "native-browser-backend",
   "native-isolated-automation", "native-credential-bootstrap", "packaged-native-arm64",
   "native-local-vault", "native-browser-local-vault", "isolated-automation-session",
-  "existing-ui-and-onboarding", "provider-sign-in", "local-models", "agents-and-tools",
+  "native-desktop-computer-use", "existing-ui-and-onboarding", "provider-sign-in", "local-models", "agents-and-tools",
   "approvals", "workspace-and-files", "settings", "autofill", "restart-recovery",
   "developer-id-signing-and-notarization", "profile-transfer-and-rollback", "native-app-update",
   "canonical-dock-app-on-screen",
@@ -131,6 +131,57 @@ async function validateLocalVaultArtifact(gate, wrapper, wrapperPath, candidateS
     throw new Error("browser vault canary lacks encrypted cookie/password restart, autofill or authentication rejection evidence");
 }
 
+// A generic passed wrapper cannot substitute for an approved whole-desktop
+// computer-use run. The restart-only CI check deliberately does not satisfy
+// this release gate.
+async function validateNativeDesktopComputerUseArtifact(wrapper, wrapperPath, candidateSha256) {
+  const kind = "native-desktop-computer-use-canary";
+  const artifacts = wrapper.artifacts.filter(artifact => artifact?.kind === kind);
+  if (artifacts.length !== 1) throw new Error(`expected exactly one ${kind} artifact`);
+  const artifact = artifacts[0];
+  if (typeof artifact.path !== "string" || !artifact.path || isAbsolute(artifact.path) || !SHA256.test(artifact.sha256 ?? ""))
+    throw new Error("invalid desktop computer-use canary artifact reference");
+  const receiptDirectory = resolve(dirname(wrapperPath));
+  const artifactPath = resolve(receiptDirectory, artifact.path);
+  if (!isContainedPath(receiptDirectory, artifactPath)) throw new Error("desktop computer-use canary escapes receipt directory");
+  const canonicalDirectory = await realpath(receiptDirectory);
+  const canonicalArtifact = await realpath(artifactPath);
+  if (!isContainedPath(canonicalDirectory, canonicalArtifact)) throw new Error("desktop computer-use canary escapes through a symlink");
+  const stat = await lstat(artifactPath);
+  if (!stat.isFile() || stat.size === 0 || stat.size > MAX_RECEIPT_BYTES) throw new Error("desktop computer-use canary artifact is invalid");
+  const bytes = await readFile(canonicalArtifact);
+  if (digest().update(bytes).digest("hex") !== artifact.sha256) throw new Error("desktop computer-use canary digest mismatch");
+  const proof = JSON.parse(bytes.toString("utf8"));
+  const requiredPhases = [
+    "fresh-profile-default-off",
+    "loopback-stub-configured-through-product-settings",
+    "explicit-product-enable-and-native-permission-readiness",
+    "single-human-approved-native-click-and-fresh-dom-proof",
+    "agent-post-action-native-capture-and-model-image-delivery",
+    "product-ui-disable-and-fail-closed-capture",
+    "same-profile-restart-remains-off",
+  ];
+  const passed = name => proof.phases?.some(phase => phase.phase === name && phase.passed === true);
+  const toolNames = proof.provider?.advertisedToolNames;
+  if (proof?.version !== 1 || proof.kind !== kind || proof.scope !== "approved-single-click-with-model-images" ||
+      proof.result !== "passed" || proof.candidateSha256 !== candidateSha256 || proof.candidateSha256After !== candidateSha256 ||
+      requiredPhases.some(phase => !passed(phase)) || proof.provider?.kind !== "Deterministic Ollama-compatible image stub" ||
+      proof.provider?.bind !== "127.0.0.1" || proof.provider?.requestBodiesLogged !== false ||
+      proof.provider?.externalImageTransmission !== false || proof.provider?.visionInferenceTested !== false ||
+      !Number.isInteger(proof.provider?.localCompletionRequests) || proof.provider.localCompletionRequests < 4 ||
+      !Array.isArray(toolNames) || !toolNames.includes("computer.act") || !toolNames.includes("computer.screenshot") ||
+      proof.approval?.required !== true || proof.approval.approvalDecision !== "approved_once" || proof.approval.outcome !== "verified" ||
+      proof.clickPlan?.insideDisplayAndFrontmostWindow !== true || proof.fixtureBeforeAction?.count !== "0" ||
+      proof.fixtureAfterAction?.count !== "1" || proof.fixtureAfterAction?.trusted !== true ||
+      proof.freshCapture?.distinct !== true || proof.freshCapture.agentRequested !== true || proof.freshCapture.imageReturnedToReceipt !== false ||
+      proof.encryptedScreenshotPersistence?.screenshotRowsProtected !== true || proof.encryptedScreenshotPersistence?.idempotencyRowsProtected !== true ||
+      proof.encryptedScreenshotPersistence?.sampledPngFragmentsAbsentFromRawBytes !== true ||
+      proof.cleanup?.ownedProcessStopped !== true || proof.cleanup.generatedProfileRemoved !== true || proof.cleanup.forcedStop !== false ||
+      proof.failure !== undefined || proof.cleanupFailure !== undefined) {
+    throw new Error("desktop computer-use canary lacks candidate-bound approved input, fresh image, protected persistence, or clean-stop evidence");
+  }
+}
+
 // Evidence manifest v1: { version: 1, candidateSha256, gates: { gateId:
 // { receipt: "relative/path.json", sha256: "..." } } }. Each receipt is a
 // separately produced JSON record { version: 1, gate, candidateSha256,
@@ -189,6 +240,7 @@ async function validateEvidencePhase(candidate, manifestPath, pendingCanonical) 
       if (gate === "native-local-vault" || gate === "native-browser-local-vault") {
         await validateLocalVaultArtifact(gate, receipt, path, candidateSha256);
       }
+      if (gate === "native-desktop-computer-use") await validateNativeDesktopComputerUseArtifact(receipt, path, candidateSha256);
       for (const artifact of receipt.artifacts) {
         if (!artifact || typeof artifact.path !== "string" || !artifact.path || !SHA256.test(artifact.sha256 ?? "")) throw new Error("invalid supporting artifact");
         const artifactPath = isAbsolute(artifact.path) ? artifact.path : resolve(dirname(path), artifact.path);

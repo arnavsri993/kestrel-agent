@@ -16,8 +16,11 @@ canonical evidence fails preflight; other missing gates are never deferred.
 
 `scripts/check-native-cutover-prerequisites.mjs` implements this separate phase.
 `scripts/check-electron-retirement-gates.mjs` remains the full final check and
-still requires all 28 gates. The read-only plan reports pre- and post-cutover
-requirements separately:
+still requires all 29 gates. The `native-desktop-computer-use` gate accepts only
+the exact candidate's full human-approved click, fresh post-action image,
+encrypted persistence, opt-out and clean-stop canary. The automated restart-only
+receipt proves default-off behavior but does not satisfy this gate. The read-only
+plan reports pre- and post-cutover requirements separately:
 
 ```bash
 node scripts/native-cutover-plan.mjs \

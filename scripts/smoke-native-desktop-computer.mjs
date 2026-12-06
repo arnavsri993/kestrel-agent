@@ -404,6 +404,7 @@ try {
 			if (attempt < 2) await startCandidate();
 		}
 		check(await candidateDigest(candidate) === digest, "Candidate changed during restart-only canary.");
+		receipt.candidateSha256After = digest;
 		receipt.result = "passed";
 	} else {
 	// This generated profile isolates computer control. First-run onboarding has
@@ -640,6 +641,7 @@ try {
 	receipt.phases.push({ phase: "same-profile-restart-remains-off", passed: true });
 	await stopCandidate();
 	check(await candidateDigest(candidate) === digest, "Candidate changed during canary.");
+	receipt.candidateSha256After = digest;
 	receipt.provider.localCompletionRequests = stubRequests;
 	check(stubRequests >= 4, "Deterministic loopback provider did not receive all four bounded model turns.");
 	receipt.result = "passed";
