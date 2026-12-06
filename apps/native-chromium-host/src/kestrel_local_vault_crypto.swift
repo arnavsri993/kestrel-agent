@@ -137,7 +137,8 @@ public func kestrelVaultDerive(_ contextPtr: UnsafePointer<UInt8>?, _ contextLen
     let purpose = Data(bytes: purposePtr, count: purposeLen)
     guard purpose == Data("native-core-database/v1".utf8) ||
           purpose == Data("chromium-oscrypt/v1".utf8) ||
-          purpose == Data("browser-autofill-vault/v1".utf8) else {
+          purpose == Data("browser-autofill-vault/v1".utf8) ||
+          purpose == Data("browser-password-vault/v1".utf8) else {
         clear(out, capacity, 32); return invalid
     }
     guard capacity >= 32 else { clear(out, capacity, 32); return tooSmall }

@@ -171,7 +171,8 @@ bool NativeLocalVault::GetKey(const std::string& profile, const std::string& pur
   if (!key || profile.empty() || profile.front() != '/' || profile.size() > 4000 ||
       (purpose != "native-core-database/v1" &&
        purpose != "chromium-oscrypt/v1" &&
-       purpose != "browser-autofill-vault/v1"))
+       purpose != "browser-autofill-vault/v1" &&
+       purpose != "browser-password-vault/v1"))
     return fail("Local vault requires a canonical private profile and a supported key purpose.");
   std::array<char, PATH_MAX> canonical {};
   if (!realpath(profile.c_str(), canonical.data()) || profile != canonical.data())

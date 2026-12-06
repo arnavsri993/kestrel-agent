@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import { compileNativeLocalVaultCrypto, nativeLocalVaultLinkFlags } from "./build-native-local-vault.mjs";
 
-describe.skipIf(process.platform !== "darwin")("native browser personal-info vault", () => {
+describe.skipIf(process.platform !== "darwin")("native browser vault", () => {
   let temporary;
   let executable;
   beforeAll(() => {
@@ -27,7 +27,7 @@ describe.skipIf(process.platform !== "darwin")("native browser personal-info vau
     chmodSync(executable, 0o700);
   }, 160000);
   afterAll(() => { if (temporary) rmSync(temporary, { recursive: true, force: true }); });
-  it("round-trips authenticated profile data and preserves corrupt or unsafe files", () => {
+  it("stores encrypted browser data and preserves corrupt or unsafe files", () => {
     const result = spawnSync(executable, [temporary], { encoding: "utf8", timeout: 15000 });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);

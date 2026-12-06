@@ -35,7 +35,8 @@ class FixtureCrypto final : public NativeLocalVaultCrypto {
     if (master.size() != 32 ||
         (purpose != "native-core-database/v1" &&
          purpose != "chromium-oscrypt/v1" &&
-         purpose != "browser-autofill-vault/v1")) return false;
+         purpose != "browser-autofill-vault/v1" &&
+         purpose != "browser-password-vault/v1")) return false;
     *out = master;
     for (size_t index = 0; index < context.size(); ++index)
       (*out)[index % out->size()] ^= static_cast<unsigned char>(context[index]);
@@ -78,6 +79,8 @@ int main(int argc, char** argv) {
   CHECK(vault.Open(profile.string(), &error));
   std::string stored;
   CHECK(vault.ReadAutofillProfile(&stored, &error) && stored == "{}");
+  std::vector<NativeBrowserPassword> passwords;
+  CHECK(vault.ReadPasswords(&passwords, &error) && passwords.empty());
   const std::string fixture =
       R"JSON({"name":"Fixture Person","email":"fixtureperson@example.test"})JSON";
   CHECK(vault.SaveAutofillProfile(fixture, &error));
@@ -112,6 +115,73 @@ int main(int argc, char** argv) {
   const fs::path target = profile / "external-target";
   const std::vector<unsigned char> target_bytes = {'p', 'r', 'e', 's', 'e', 'r', 'v', 'e', 'd'};
   CHECK(WriteFile(target, target_bytes));
+
+  NativeBrowserPassword password;
+  password.id = "password-00000000-0000-4000-8000-000000000001";
+  password.origin = "https://accounts.example.test";
+  password.title = "accounts.example.test";
+  password.username = "fixtureperson@example.test";
+  password.password = "fixture-password-secret";
+  password.created_at = "2026-01-01T00:00:00.000Z";
+  password.updated_at = "2026-01-02T00:00:00.000Z";
+  CHECK(vault.SavePassword(password, &error));
+  CHECK(vault.ReadPasswords(&passwords, &error) && passwords.size() == 1);
+  CHECK(passwords[0].id == password.id && passwords[0].origin == password.origin &&
+        passwords[0].username == password.username &&
+        passwords[0].password == password.password &&
+        passwords[0].created_at == password.created_at);
+  for (NativeBrowserPassword& entry : passwords) {
+    volatile char* bytes = entry.password.data();
+    for (size_t count = entry.password.size(); count; --count) *bytes++ = 0;
+    entry.password.clear();
+  }
+  const fs::path passwords_dir = vault_dir / "passwords";
+  const fs::path password_file = passwords_dir / (password.id + ".v1");
+  CHECK(lstat(password_file.c_str(), &info) == 0 && S_ISREG(info.st_mode));
+  CHECK(info.st_uid == getuid() && info.st_nlink == 1 &&
+        (info.st_mode & 0777) == 0600);
+  std::vector<unsigned char> password_envelope;
+  CHECK(ReadFile(password_file, &password_envelope));
+  const std::string password_ciphertext(password_envelope.begin(),
+                                        password_envelope.end());
+  CHECK(password_ciphertext.find("fixture-password-secret") == std::string::npos);
+  CHECK(password_ciphertext.find("fixtureperson@example.test") == std::string::npos);
+
+  NativeBrowserPassword updated = password;
+  updated.password = "changed-password-secret";
+  updated.updated_at = "2026-01-03T00:00:00.000Z";
+  CHECK(vault.SavePassword(updated, &error));
+  CHECK(vault.ReadPasswords(&passwords, &error) && passwords.size() == 1 &&
+        passwords[0].password == "changed-password-secret");
+  for (NativeBrowserPassword& entry : passwords) {
+    volatile char* bytes = entry.password.data();
+    for (size_t count = entry.password.size(); count; --count) *bytes++ = 0;
+    entry.password.clear();
+  }
+
+  std::vector<unsigned char> tampered_password = password_envelope;
+  tampered_password.back() ^= 0x01;
+  CHECK(WriteFile(password_file, tampered_password));
+  CHECK(!vault.ReadPasswords(&passwords, &error) && passwords.empty());
+  CHECK(!vault.SavePassword(updated, &error));
+  CHECK(!vault.RemovePassword(password.id, &error));
+  std::vector<unsigned char> after_refused_password_remove;
+  CHECK(ReadFile(password_file, &after_refused_password_remove) &&
+        after_refused_password_remove == tampered_password);
+  CHECK(WriteFile(password_file, password_envelope));
+  CHECK(vault.RemovePassword(password.id, &error));
+  CHECK(vault.ReadPasswords(&passwords, &error) && passwords.empty());
+  CHECK(!fs::exists(password_file));
+
+  CHECK(symlink(target.c_str(), password_file.c_str()) == 0);
+  CHECK(!vault.ReadPasswords(&passwords, &error));
+  CHECK(!vault.SavePassword(password, &error));
+  CHECK(!vault.RemovePassword(password.id, &error));
+  std::vector<unsigned char> after_password_symlink;
+  CHECK(ReadFile(target, &after_password_symlink) &&
+        after_password_symlink == target_bytes);
+  CHECK(unlink(password_file.c_str()) == 0);
+
   CHECK(symlink(target.c_str(), profile_file.c_str()) == 0);
   CHECK(!vault.ReadAutofillProfile(&stored, &error));
   CHECK(!vault.SaveAutofillProfile(fixture, &error));

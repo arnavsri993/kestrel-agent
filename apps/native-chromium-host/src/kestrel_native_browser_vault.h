@@ -6,9 +6,19 @@
 #include <string>
 #include <vector>
 
-// Profile-only browser personal-info storage. Password entries use Chromium's
-// encrypted device store; Kestrel form data is separately authenticated and
-// encrypted with a purpose-derived Secure Enclave profile key.
+struct NativeBrowserPassword {
+  std::string id;
+  std::string origin;
+  std::string title;
+  std::string username;
+  std::string password;
+  std::string created_at;
+  std::string updated_at;
+  std::string last_used_at;
+};
+
+// Profile-only browser data storage. Personal info and Kestrel-managed
+// passwords use separate purpose-derived Secure Enclave profile keys.
 class NativeBrowserVault {
  public:
   explicit NativeBrowserVault(
@@ -24,10 +34,16 @@ class NativeBrowserVault {
   bool ReadAutofillProfile(std::string* json, std::string* error) const;
   bool SaveAutofillProfile(const std::string& json, std::string* error);
   bool RemoveAutofillProfile(std::string* error);
+  bool ReadPasswords(std::vector<NativeBrowserPassword>* passwords,
+                     std::string* error) const;
+  bool SavePassword(const NativeBrowserPassword& password,
+                    std::string* error);
+  bool RemovePassword(const std::string& id, std::string* error);
 
  private:
   std::shared_ptr<NativeLocalVaultCrypto> crypto_;
   std::string profile_root_;
-  std::vector<unsigned char> key_;
+  std::vector<unsigned char> autofill_key_;
+  std::vector<unsigned char> password_key_;
   bool ready_ = false;
 };

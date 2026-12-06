@@ -3752,27 +3752,226 @@ class KestrelClient : public CefClient,
         "password-save-suggestion", "password-mark-never-save",
         "password-generate", "password-dismiss"};
     if (kPasswordRequests.contains(type)) {
-      if (type == "password-list") {
-        callback->Success(
-            R"JSON({"ok":true,"passwords":[],"passwordBackend":"chromium"})JSON");
-        return true;
-      }
       if (!native_browser_vault_opened_) {
         RespondNativeError(callback,
                            "Kestrel's protected browser vault is unavailable.");
         return true;
       }
-      if (type != "autofill-profile-get" &&
-          type != "autofill-profile-save") {
-        RespondNativeError(callback,
-                           "Native password management is not available yet.");
-        return true;
-      }
       auto clear_sensitive = [](std::string* value) {
+        if (!value) return;
         volatile char* data = value->data();
         for (size_t n = value->size(); n; --n) *data++ = 0;
         value->clear();
       };
+      auto clear_password_entries = [&](std::vector<NativeBrowserPassword>* entries) {
+        if (!entries) return;
+        for (NativeBrowserPassword& entry : *entries)
+          clear_sensitive(&entry.password);
+        entries->clear();
+      };
+      auto respond_with_passwords = [&]() {
+        std::vector<NativeBrowserPassword> entries;
+        std::string error;
+        if (!native_browser_vault_.ReadPasswords(&entries, &error)) {
+          RespondNativeError(callback, error.empty()
+              ? "Kestrel could not read protected saved passwords." : error);
+          return;
+        }
+        CefRefPtr<CefListValue> summaries = CefListValue::Create();
+        for (const NativeBrowserPassword& entry : entries) {
+          CefRefPtr<CefDictionaryValue> summary = CefDictionaryValue::Create();
+          summary->SetString("id", entry.id);
+          summary->SetString("origin", entry.origin);
+          summary->SetString("title", entry.title);
+          summary->SetString("username", entry.username);
+          summary->SetString("createdAt", entry.created_at);
+          summary->SetString("updatedAt", entry.updated_at);
+          if (!entry.last_used_at.empty())
+            summary->SetString("lastUsedAt", entry.last_used_at);
+          summaries->SetDictionary(summaries->GetSize(), summary);
+        }
+        clear_password_entries(&entries);
+        CefRefPtr<CefDictionaryValue> response = CefDictionaryValue::Create();
+        response->SetBool("ok", true);
+        response->SetString("passwordBackend", "chromium");
+        response->SetBool("kestrelPasswordVaultAvailable", true);
+        response->SetList("passwords", summaries);
+        CefRefPtr<CefValue> result = CefValue::Create();
+        result->SetDictionary(response);
+        const CefString serialized = CefWriteJSON(result, JSON_WRITER_DEFAULT);
+        if (serialized.empty()) {
+          RespondNativeError(callback,
+                             "Kestrel could not serialize saved passwords.");
+        } else {
+          callback->Success(serialized);
+        }
+      };
+
+      if (type == "password-list") {
+        respond_with_passwords();
+        return true;
+      }
+
+      if (type == "password-add" || type == "password-update" ||
+          type == "password-update-username" || type == "password-remove") {
+        if (type == "password-remove") {
+          if (request->GetType("passwordId") != VTYPE_STRING) {
+            RespondNativeError(callback, "Saved password ID is invalid.");
+            return true;
+          }
+          std::string error;
+          if (!native_browser_vault_.RemovePassword(
+                  request->GetString("passwordId").ToString(), &error)) {
+            RespondNativeError(callback, error.empty()
+                ? "Kestrel could not remove the saved password." : error);
+            return true;
+          }
+          respond_with_passwords();
+          return true;
+        }
+
+        NativeBrowserPassword updated;
+        std::vector<NativeBrowserPassword> entries;
+        std::string error;
+        if (type == "password-add") {
+          if (request->GetType("origin") != VTYPE_STRING ||
+              request->GetType("username") != VTYPE_STRING ||
+              request->GetType("password") != VTYPE_STRING) {
+            RespondNativeError(callback, "Saved password details are invalid.");
+            return true;
+          }
+          const std::string candidate =
+              request->GetString("origin").ToString();
+          const auto safe = safe_user_browser_url(candidate);
+          CefURLParts parts;
+          if (!safe || !CefParseURL(*safe, parts) ||
+              CefString(&parts.scheme) != "https") {
+            RespondNativeError(callback,
+                               "Passwords can only be saved for a valid HTTPS website.");
+            return true;
+          }
+          updated.origin = http_origin_from_url(*safe);
+          std::string host = CefString(&parts.host).ToString();
+          if (host.rfind("www.", 0) == 0) host.erase(0, 4);
+          updated.title = host.empty() ? updated.origin : host;
+          updated.id = "password-" + native_uuid();
+          updated.username = trim_ascii(
+              request->GetString("username").ToString());
+          updated.password = request->GetString("password").ToString();
+          updated.created_at = iso8601_now();
+          updated.updated_at = updated.created_at;
+          if (updated.origin.empty() || updated.username.size() > 500 ||
+              updated.username.find('\0') != std::string::npos ||
+              updated.password.empty() || updated.password.size() > 4'096 ||
+              updated.password.find('\0') != std::string::npos) {
+            clear_sensitive(&updated.password);
+            RespondNativeError(callback, "Saved password details are invalid.");
+            return true;
+          }
+          if (!native_browser_vault_.ReadPasswords(&entries, &error)) {
+            clear_sensitive(&updated.password);
+            RespondNativeError(callback, error.empty()
+                ? "Kestrel could not read protected saved passwords." : error);
+            return true;
+          }
+          const bool duplicate = std::any_of(
+              entries.begin(), entries.end(), [&](const NativeBrowserPassword& entry) {
+                return entry.origin == updated.origin &&
+                       entry.username == updated.username;
+              });
+          clear_password_entries(&entries);
+          if (duplicate) {
+            clear_sensitive(&updated.password);
+            RespondNativeError(callback,
+                "This login is already saved. Edit the existing login to change its password.");
+            return true;
+          }
+        } else {
+          if (request->GetType("passwordId") != VTYPE_STRING ||
+              request->GetType("username") != VTYPE_STRING) {
+            RespondNativeError(callback, "Saved password details are invalid.");
+            return true;
+          }
+          const std::string id = request->GetString("passwordId").ToString();
+          std::string username =
+              trim_ascii(request->GetString("username").ToString());
+          if (username.size() > 500 || username.find('\0') != std::string::npos) {
+            RespondNativeError(callback,
+                               "Usernames must be 500 characters or fewer.");
+            return true;
+          }
+          const bool has_password = request->HasKey("password");
+          if (has_password && request->GetType("password") != VTYPE_STRING) {
+            RespondNativeError(callback, "Saved password details are invalid.");
+            return true;
+          }
+          std::string replacement_password;
+          if (has_password) {
+            replacement_password = request->GetString("password").ToString();
+            if (replacement_password.empty() ||
+                replacement_password.size() > 4'096 ||
+                replacement_password.find('\0') != std::string::npos) {
+              clear_sensitive(&replacement_password);
+              RespondNativeError(callback,
+                                 "Passwords must be between 1 and 4,096 characters.");
+              return true;
+            }
+          }
+          if (!native_browser_vault_.ReadPasswords(&entries, &error)) {
+            clear_sensitive(&replacement_password);
+            RespondNativeError(callback, error.empty()
+                ? "Kestrel could not read protected saved passwords." : error);
+            return true;
+          }
+          auto existing = std::find_if(
+              entries.begin(), entries.end(), [&](const NativeBrowserPassword& entry) {
+                return entry.id == id;
+              });
+          if (existing == entries.end()) {
+            clear_password_entries(&entries);
+            clear_sensitive(&replacement_password);
+            RespondNativeError(callback, "That saved login no longer exists.");
+            return true;
+          }
+          const bool duplicate = std::any_of(
+              entries.begin(), entries.end(), [&](const NativeBrowserPassword& entry) {
+                return entry.id != id && entry.origin == existing->origin &&
+                       entry.username == username;
+              });
+          if (duplicate) {
+            clear_password_entries(&entries);
+            clear_sensitive(&replacement_password);
+            RespondNativeError(callback,
+                               "That login name is already saved for this website.");
+            return true;
+          }
+          updated = *existing;
+          updated.username = std::move(username);
+          if (has_password) {
+            clear_sensitive(&updated.password);
+            updated.password = std::move(replacement_password);
+          }
+          updated.updated_at = iso8601_now();
+          clear_password_entries(&entries);
+          clear_sensitive(&replacement_password);
+        }
+        const bool saved = native_browser_vault_.SavePassword(updated, &error);
+        clear_sensitive(&updated.password);
+        if (!saved) {
+          RespondNativeError(callback, error.empty()
+              ? "Kestrel could not save the password." : error);
+          return true;
+        }
+        respond_with_passwords();
+        return true;
+      }
+
+      if (type != "autofill-profile-get" &&
+          type != "autofill-profile-save") {
+        RespondNativeError(callback,
+                           "This password action is not available in the native Chromium host yet.");
+        return true;
+      }
       std::string profile_json;
       if (type == "autofill-profile-save") {
         if (request->GetType("profile") != VTYPE_DICTIONARY) {
