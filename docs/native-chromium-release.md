@@ -1025,8 +1025,13 @@ Retirement now requires separate `native-local-vault` and
 provider, clean restart/readback and encrypted data, with no mock/test key or
 Keychain-item APIs. Browser evidence additionally requires encrypted persistent
 cookie/password readback, native password autofill and rejection of a cookie
-with a corrupted authentication tag. Old system-configured/Keychain receipts cannot satisfy these
-gates. Missing proof blocks both cutover planning and installation staging.
+with a corrupted authentication tag. The separate `autofill` gate now requires
+a candidate-bound Kestrel canary for the native settings, protected personal
+info, Kestrel password prompt accept/dismiss behavior, exact-origin password
+fill, and payment-card fill without storing or filling a security code. The
+Chromium built-in password-manager canary cannot stand in for those Kestrel
+flows. Old system-configured/Keychain receipts cannot satisfy these gates.
+Missing proof blocks both cutover planning and installation staging.
 
 The production candidate canary is now separate from the disabled Keychain
 diagnostic:

@@ -68,6 +68,7 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_profile_reservation.h"
 #include "kestrel_chrome_window_mac.h"
 #include "kestrel_live_extension_control.h"
+#include "kestrel_native_browser_vault.h"
 #include "kestrel_native_run_loop_dispatch.h"
 
 @interface KestrelNativeCoreRelay : NSObject
@@ -1421,6 +1422,14 @@ class KestrelClient : public CefClient,
                   << " downloads=" << browser_library_.downloads.size()
                   << " permissions="
                   << browser_library_.site_permissions.size() << std::endl;
+      }
+      std::string browser_vault_error;
+      native_browser_vault_opened_ =
+          native_browser_vault_.Open(isolated_profile_root_,
+                                     &browser_vault_error);
+      if (!native_browser_vault_opened_) {
+        std::cerr << "KESTREL_NATIVE_CHROMIUM_BROWSER_VAULT_UNAVAILABLE: "
+                  << browser_vault_error << std::endl;
       }
       std::string credential_error;
       const NativeCredentialStorageMode credential_mode =
@@ -3734,6 +3743,125 @@ class KestrelClient : public CefClient,
         (type == "browser-list-extensions" || type == "browser-inspect-extension-url" ||
          type == "browser-install-extension-url" || type == "browser-toggle-extension" ||
          type == "browser-reload-extension" || type == "browser-uninstall-extension")) return false;
+    static const std::set<std::string> kPasswordRequests = {
+        "autofill-profile-get", "autofill-profile-preview",
+        "autofill-profile-save", "autofill-profile-fill", "password-list",
+        "password-add", "password-remove", "password-update-username",
+        "password-update", "password-copy", "password-reveal",
+        "password-fill-page", "password-fill-field",
+        "password-save-suggestion", "password-mark-never-save",
+        "password-generate", "password-dismiss"};
+    if (kPasswordRequests.contains(type)) {
+      if (type == "password-list") {
+        callback->Success(
+            R"JSON({"ok":true,"passwords":[],"passwordBackend":"chromium"})JSON");
+        return true;
+      }
+      if (!native_browser_vault_opened_) {
+        RespondNativeError(callback,
+                           "Kestrel's protected browser vault is unavailable.");
+        return true;
+      }
+      if (type != "autofill-profile-get" &&
+          type != "autofill-profile-save") {
+        RespondNativeError(callback,
+                           "Native password management is not available yet.");
+        return true;
+      }
+      auto clear_sensitive = [](std::string* value) {
+        volatile char* data = value->data();
+        for (size_t n = value->size(); n; --n) *data++ = 0;
+        value->clear();
+      };
+      std::string profile_json;
+      if (type == "autofill-profile-save") {
+        if (request->GetType("profile") != VTYPE_DICTIONARY) {
+          RespondNativeError(callback, "Saved form info was invalid.");
+          return true;
+        }
+        CefRefPtr<CefDictionaryValue> incoming = request->GetDictionary("profile");
+        static const std::set<std::string> kProfileFields = {
+            "name", "given-name", "additional-name", "family-name", "email",
+            "tel", "organization", "street-address", "address-line1",
+            "address-line2", "address-line3", "address-level2",
+            "address-level1", "postal-code", "country", "country-name",
+            "bday", "bday-day", "bday-month", "bday-year"};
+        std::vector<CefString> keys;
+        incoming->GetKeys(keys);
+        CefRefPtr<CefDictionaryValue> normalized = CefDictionaryValue::Create();
+        bool valid = true;
+        for (const CefString& key : keys) {
+          const std::string name = key.ToString();
+          if (!kProfileFields.contains(name) ||
+              incoming->GetType(key) != VTYPE_STRING) {
+            valid = false;
+            break;
+          }
+          std::string value = incoming->GetString(key).ToString();
+          if (value.size() > 500 || value.find('\0') != std::string::npos) {
+            clear_sensitive(&value);
+            valid = false;
+            break;
+          }
+          const auto is_space = [](unsigned char character) {
+            return std::isspace(character) != 0;
+          };
+          const auto first = std::find_if_not(value.begin(), value.end(), is_space);
+          const auto last = std::find_if_not(value.rbegin(), value.rend(), is_space).base();
+          if (first >= last) {
+            clear_sensitive(&value);
+            continue;
+          }
+          std::string trimmed(first, last);
+          clear_sensitive(&value);
+          normalized->SetString(key, trimmed);
+          clear_sensitive(&trimmed);
+        }
+        if (!valid) {
+          RespondNativeError(callback, "Saved form info was invalid.");
+          return true;
+        }
+        CefRefPtr<CefValue> payload = CefValue::Create();
+        payload->SetDictionary(normalized);
+        profile_json = CefWriteJSON(payload, JSON_WRITER_DEFAULT).ToString();
+        std::string error;
+        const bool saved = normalized->GetSize() == 0
+            ? native_browser_vault_.RemoveAutofillProfile(&error)
+            : native_browser_vault_.SaveAutofillProfile(profile_json, &error);
+        if (!saved) {
+          clear_sensitive(&profile_json);
+          RespondNativeError(callback, error.empty()
+              ? "Kestrel could not save protected form info." : error);
+          return true;
+        }
+      } else if (!native_browser_vault_.ReadAutofillProfile(&profile_json,
+                                                             nullptr)) {
+        RespondNativeError(callback,
+                           "Kestrel could not read protected form info.");
+        return true;
+      }
+      CefRefPtr<CefValue> autofill_profile =
+          CefParseJSON(profile_json, JSON_PARSER_RFC);
+      clear_sensitive(&profile_json);
+      if (!autofill_profile || autofill_profile->GetType() != VTYPE_DICTIONARY) {
+        RespondNativeError(callback,
+                           "Kestrel found invalid protected form info.");
+        return true;
+      }
+      CefRefPtr<CefDictionaryValue> response = CefDictionaryValue::Create();
+      response->SetBool("ok", true);
+      response->SetValue("autofillProfile", autofill_profile);
+      CefRefPtr<CefValue> result = CefValue::Create();
+      result->SetDictionary(response);
+      const CefString serialized = CefWriteJSON(result, JSON_WRITER_DEFAULT);
+      if (serialized.empty()) {
+        RespondNativeError(callback,
+                           "Kestrel could not serialize protected form info.");
+      } else {
+        callback->Success(serialized);
+      }
+      return true;
+    }
     if (type == "window-minimize" || type == "window-toggle-zoom" ||
         type == "window-close") {
       if (chrome_window_) {
@@ -5815,8 +5943,10 @@ class KestrelClient : public CefClient,
   std::string user_browser_cache_path_;
   DurableBrowserLibrary browser_library_;
   NativeCredentialStore credential_store_;
+  NativeBrowserVault native_browser_vault_;
   NativeCoreProfileKeyStore core_profile_key_store_;
   bool credential_store_opened_ = false;
+  bool native_browser_vault_opened_ = false;
   std::map<std::string, NativeAutomationSession> automation_sessions_;
   std::map<uint32_t, std::string> cef_download_ids_;
   std::map<std::string, std::string> download_paths_;

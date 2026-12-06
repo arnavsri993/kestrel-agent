@@ -131,6 +131,47 @@ async function validateLocalVaultArtifact(gate, wrapper, wrapperPath, candidateS
     throw new Error("browser vault canary lacks encrypted cookie/password restart, autofill or authentication rejection evidence");
 }
 
+// Chromium's password-manager API can prove encrypted browser storage and
+// generated-password fill, but it does not prove Kestrel's own save prompt,
+// saved personal-info flow, or payment autofill. This validates the canary's
+// recorded observations and provenance envelope; reviewers must inspect the
+// supporting run before accepting them as release evidence.
+async function validateKestrelAutofillArtifact(wrapper, wrapperPath, candidateSha256) {
+  const kind = "native-kestrel-autofill-canary";
+  const artifacts = wrapper.artifacts.filter(artifact => artifact?.kind === kind);
+  if (artifacts.length !== 1) throw new Error(`expected exactly one ${kind} artifact`);
+  const artifact = artifacts[0];
+  if (typeof artifact.path !== "string" || !artifact.path || isAbsolute(artifact.path) || !SHA256.test(artifact.sha256 ?? ""))
+    throw new Error("invalid Kestrel autofill canary artifact reference");
+  const receiptDirectory = resolve(dirname(wrapperPath));
+  const artifactPath = resolve(receiptDirectory, artifact.path);
+  if (!isContainedPath(receiptDirectory, artifactPath)) throw new Error("Kestrel autofill canary escapes receipt directory");
+  const canonicalDirectory = await realpath(receiptDirectory);
+  const canonicalArtifact = await realpath(artifactPath);
+  if (!isContainedPath(canonicalDirectory, canonicalArtifact)) throw new Error("Kestrel autofill canary escapes through a symlink");
+  const stat = await lstat(artifactPath);
+  if (!stat.isFile() || stat.size === 0 || stat.size > MAX_RECEIPT_BYTES) throw new Error("Kestrel autofill canary artifact is invalid");
+  const bytes = await readFile(canonicalArtifact);
+  if (digest().update(bytes).digest("hex") !== artifact.sha256) throw new Error("Kestrel autofill canary digest mismatch");
+  const proof = JSON.parse(bytes.toString("utf8"));
+  const required = [
+    "freshGeneratedProfile", "nativeKestrelSettingsUi", "cleanRestart",
+    "personalInfoSavedInNativeVault", "personalInfoEncryptedAtRest",
+    "personalInfoReadAfterRestart", "approvedPersonalInfoFill",
+    "customPasswordSavePrompt", "acceptedLoginReadAfterRestart",
+    "dismissedPromptDidNotSave", "exactOriginPasswordFill",
+    "crossOriginFillRefused", "paymentCardEncryptedAtRest",
+    "approvedPaymentFill", "paymentFillExactHttpsOrigin",
+    "securityCodeNotStoredOrFilled",
+  ];
+  if (!SHA256.test(candidateSha256 ?? "") || proof?.version !== 1 || proof.kind !== kind ||
+      proof.gate !== "autofill" || proof.result !== "passed" ||
+      proof.provider !== "kestrel-native-browser-autofill" ||
+      proof.candidateSha256 !== candidateSha256 || proof.candidateSha256After !== candidateSha256 ||
+      required.some(check => proof.checks?.[check] !== true))
+    throw new Error("Kestrel autofill canary lacks candidate-bound password, personal-info, payment, or origin-scope evidence");
+}
+
 // A generic passed wrapper cannot substitute for an approved whole-desktop
 // computer-use run. The restart-only CI check deliberately does not satisfy
 // this release gate.
@@ -240,6 +281,7 @@ async function validateEvidencePhase(candidate, manifestPath, pendingCanonical) 
       if (gate === "native-local-vault" || gate === "native-browser-local-vault") {
         await validateLocalVaultArtifact(gate, receipt, path, candidateSha256);
       }
+      if (gate === "autofill") await validateKestrelAutofillArtifact(receipt, path, candidateSha256);
       if (gate === "native-desktop-computer-use") await validateNativeDesktopComputerUseArtifact(receipt, path, candidateSha256);
       for (const artifact of receipt.artifacts) {
         if (!artifact || typeof artifact.path !== "string" || !artifact.path || !SHA256.test(artifact.sha256 ?? "")) throw new Error("invalid supporting artifact");

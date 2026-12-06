@@ -9,8 +9,10 @@ import Security
 // APIs are used; CryptoKit/Security may themselves use system services.
 private let magic = Data([0x4b, 0x53, 0x54, 0x56, 0x4c, 0x54, 0x01, 0x00])
 private let maxEnvelope = 16384
+private let maxSecret = 1024 * 1024
 private let maxContext = 4096
 private let infoPrefix = Data("Kestrel local vault wrap v1\0".utf8)
+private let secretMagic = Data([0x4b, 0x53, 0x54, 0x41, 0x46, 0x56, 0x01, 0x00])
 private let fixedTail = 65 + 32 + 12 + 32 + 16
 private let invalid: Int32 = 1
 private let tooSmall: Int32 = 2
@@ -133,7 +135,9 @@ public func kestrelVaultDerive(_ contextPtr: UnsafePointer<UInt8>?, _ contextLen
         clear(out, capacity, 32); return invalid
     }
     let purpose = Data(bytes: purposePtr, count: purposeLen)
-    guard purpose == Data("native-core-database/v1".utf8) || purpose == Data("chromium-oscrypt/v1".utf8) else {
+    guard purpose == Data("native-core-database/v1".utf8) ||
+          purpose == Data("chromium-oscrypt/v1".utf8) ||
+          purpose == Data("browser-autofill-vault/v1".utf8) else {
         clear(out, capacity, 32); return invalid
     }
     guard capacity >= 32 else { clear(out, capacity, 32); return tooSmall }
@@ -150,4 +154,89 @@ public func kestrelVaultDerive(_ contextPtr: UnsafePointer<UInt8>?, _ contextLen
     key.withUnsafeBytes { bytes in out.update(from: bytes.bindMemory(to: UInt8.self).baseAddress!, count: 32) }
     outLen.pointee = 32
     return 0
+}
+
+@_cdecl("kestrel_vault_encrypt")
+public func kestrelVaultEncrypt(_ contextPtr: UnsafePointer<UInt8>?, _ contextLen: Int,
+                               _ key: UnsafePointer<UInt8>?, _ keyLen: Int,
+                               _ plaintext: UnsafePointer<UInt8>?, _ plaintextLen: Int,
+                               _ out: UnsafeMutablePointer<UInt8>?, _ capacity: Int,
+                               _ outLen: UnsafeMutablePointer<Int>?) -> Int32 {
+    outLen?.pointee = 0
+    guard let ctx = contextData(contextPtr, contextLen), let key = key, keyLen == 32,
+          plaintextLen >= 0, plaintextLen <= maxSecret,
+          (plaintextLen == 0 || plaintext != nil),
+          let out = out, capacity >= 0, let outLen = outLen else {
+        clear(out, capacity, maxSecret + secretMagic.count + 28)
+        return invalid
+    }
+    var keyData = Data(bytes: key, count: 32)
+    var plain = plaintextLen == 0 ? Data() : Data(bytes: plaintext!, count: plaintextLen)
+    defer {
+        keyData.resetBytes(in: 0..<keyData.count)
+        plain.resetBytes(in: 0..<plain.count)
+    }
+    do {
+        let aad = secretMagic + ctx
+        let sealed = try AES.GCM.seal(plain, using: SymmetricKey(data: keyData), authenticating: aad)
+        guard let combined = sealed.combined else { throw VaultError.failure }
+        let result = secretMagic + combined
+        guard result.count <= maxSecret + secretMagic.count + 28 else { throw VaultError.failure }
+        guard capacity >= result.count else {
+            clear(out, capacity, maxSecret + secretMagic.count + 28)
+            return tooSmall
+        }
+        result.copyBytes(to: out, count: result.count)
+        outLen.pointee = result.count
+        return 0
+    } catch {
+        clear(out, capacity, maxSecret + secretMagic.count + 28)
+        return cryptoFailure
+    }
+}
+
+@_cdecl("kestrel_vault_decrypt")
+public func kestrelVaultDecrypt(_ contextPtr: UnsafePointer<UInt8>?, _ contextLen: Int,
+                               _ key: UnsafePointer<UInt8>?, _ keyLen: Int,
+                               _ envelope: UnsafePointer<UInt8>?, _ envelopeLen: Int,
+                               _ out: UnsafeMutablePointer<UInt8>?, _ capacity: Int,
+                               _ outLen: UnsafeMutablePointer<Int>?) -> Int32 {
+    outLen?.pointee = 0
+    guard let ctx = contextData(contextPtr, contextLen), let key = key, keyLen == 32,
+          let envelope = envelope,
+          envelopeLen >= secretMagic.count + 28,
+          envelopeLen <= maxSecret + secretMagic.count + 28,
+          let out = out, capacity >= 0, let outLen = outLen else {
+        clear(out, capacity, maxSecret)
+        return invalid
+    }
+    let encoded = Data(bytes: envelope, count: envelopeLen)
+    guard encoded.prefix(secretMagic.count) == secretMagic else {
+        clear(out, capacity, maxSecret)
+        return invalid
+    }
+    let expectedPlaintextLength = envelopeLen - secretMagic.count - 28
+    guard capacity >= expectedPlaintextLength else {
+        clear(out, capacity, maxSecret)
+        return tooSmall
+    }
+    var keyData = Data(bytes: key, count: 32)
+    defer { keyData.resetBytes(in: 0..<keyData.count) }
+    do {
+        let combined = encoded.suffix(from: secretMagic.count)
+        let sealed = try AES.GCM.SealedBox(combined: combined)
+        var plain = try AES.GCM.open(
+            sealed,
+            using: SymmetricKey(data: keyData),
+            authenticating: secretMagic + ctx
+        )
+        defer { plain.resetBytes(in: 0..<plain.count) }
+        guard plain.count == expectedPlaintextLength else { throw VaultError.failure }
+        if !plain.isEmpty { plain.copyBytes(to: out, count: plain.count) }
+        outLen.pointee = plain.count
+        return 0
+    } catch {
+        clear(out, capacity, maxSecret)
+        return cryptoFailure
+    }
 }

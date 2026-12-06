@@ -5566,7 +5566,12 @@ export type RendererResponse =
 	| { ok: true; workspaceFiles: SelectedAttachment[] }
 	| { ok: true; microphoneAccess: boolean }
 	| { ok: true; autofillProfile: AutofillProfile }
-	| { ok: true; passwords: PasswordEntrySummary[] }
+	| {
+			ok: true;
+			passwords: PasswordEntrySummary[];
+			/** Native Chromium owns this browser's password UI and encrypted profile. */
+			passwordBackend?: "chromium";
+	  }
 	| { ok: true; paymentCards: PaymentCardEntrySummary[] }
 	| { ok: true; credentials: BrokeredCredentialSummary[] }
 	| {

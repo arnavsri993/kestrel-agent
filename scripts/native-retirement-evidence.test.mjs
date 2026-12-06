@@ -8,6 +8,16 @@ import { it as test } from "vitest";
 import { candidateDigest, RETIREMENT_GATES, validateNativeExtensionParityEvidence, validateNativePreCutoverEvidence, validateRetirementEvidence } from "./native-retirement-evidence.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const autofillChecks = [
+  "freshGeneratedProfile", "nativeKestrelSettingsUi", "cleanRestart",
+  "personalInfoSavedInNativeVault", "personalInfoEncryptedAtRest",
+  "personalInfoReadAfterRestart", "approvedPersonalInfoFill",
+  "customPasswordSavePrompt", "acceptedLoginReadAfterRestart",
+  "dismissedPromptDidNotSave", "exactOriginPasswordFill",
+  "crossOriginFillRefused", "paymentCardEncryptedAtRest",
+  "approvedPaymentFill", "paymentFillExactHttpsOrigin",
+  "securityCodeNotStoredOrFilled",
+];
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "kestrel-retirement-evidence-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -24,6 +34,13 @@ async function fixture(t) {
   const manifest = { version: 1, candidateSha256, gates: {} };
   for (const gate of RETIREMENT_GATES) {
     const artifacts = [{ path: "artifact.txt", sha256: sha(artifact) }];
+    if (gate === "autofill") {
+      // Synthetic unit fixtures exercise the validator only; they are not release evidence.
+      const kind = "native-kestrel-autofill-canary";
+      const proof = Buffer.from(JSON.stringify({ version: 1, kind, gate, result: "passed", provider: "kestrel-native-browser-autofill", candidateSha256, candidateSha256After: candidateSha256, checks: Object.fromEntries(autofillChecks.map(check => [check, true])) }));
+      await writeFile(join(root, `${kind}.json`), proof);
+      artifacts.push({ kind, path: `${kind}.json`, sha256: sha(proof) });
+    }
     if (["native-local-vault", "native-browser-local-vault"].includes(gate)) {
       // Synthetic unit fixtures exercise the validator only; they are not release evidence.
       const kind = `${gate}-canary`;
@@ -148,6 +165,31 @@ async function writeDesktopParityArtifact(f, desktop) {
 test("accepts complete candidate-bound receipts with unchanged artifacts", async t => {
   const f = await fixture(t);
   assert.deepEqual((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems, []);
+});
+test("requires candidate-bound Kestrel autofill behavior beyond Chromium password-manager fill", async t => {
+  const f = await fixture(t);
+  const path = join(f.root, "native-kestrel-autofill-canary.json");
+  const original = JSON.parse(await readFile(path));
+  const wrapperPath = join(f.root, "autofill.json");
+  const wrapper = JSON.parse(await readFile(wrapperPath));
+  const artifact = wrapper.artifacts.find(item => item.kind === original.kind);
+  async function setProof(proof) {
+    const proofBytes = Buffer.from(JSON.stringify(proof)); await writeFile(path, proofBytes); artifact.sha256 = sha(proofBytes);
+    const wrapperBytes = Buffer.from(JSON.stringify(wrapper)); await writeFile(wrapperPath, wrapperBytes);
+    f.manifest.gates.autofill.sha256 = sha(wrapperBytes); await f.save();
+  }
+  for (const mutation of [
+    proof => { proof.candidateSha256After = "0".repeat(64); },
+    proof => { proof.provider = "chromium-password-manager"; },
+    proof => { proof.checks.customPasswordSavePrompt = false; },
+    proof => { proof.checks.dismissedPromptDidNotSave = false; },
+    proof => { proof.checks.crossOriginFillRefused = false; },
+    proof => { proof.checks.paymentCardEncryptedAtRest = false; },
+    proof => { proof.checks.securityCodeNotStoredOrFilled = false; },
+  ]) {
+    const proof = structuredClone(original); mutation(proof); await setProof(proof);
+    assert((await validateRetirementEvidence(f.candidate, f.manifestPath)).problems.some(problem => problem.startsWith("autofill:")));
+  }
 });
 test("allows only absent canonical observations before cutover while full retirement still requires them", async t => {
   const f = await fixture(t);

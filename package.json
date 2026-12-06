@@ -87,6 +87,7 @@
     "test:native-local-vault": "node scripts/smoke-native-local-vault.mjs",
     "test:native-browser-local-vault": "node scripts/smoke-native-browser-local-vault.mjs",
     "test:native-local-vault:crypto": "bash scripts/test-kestrel-local-vault-crypto.sh",
+    "test:native-browser-vault": "vitest run scripts/native-browser-vault.test.mjs",
     "prepare:native-vault-cef": "node scripts/prepare-native-vault-cef.mjs",
     "test:native-history-transfer": "node scripts/smoke-native-history-transfer.mjs",
     "test:packaged-native:arm64": "KESTREL_NATIVE_TEST_APP=release/native-mac-arm64/Kestrel.app node scripts/smoke-native-chromium-host.mjs",

@@ -466,6 +466,7 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
         {panel.section === "browser-reset" && <NativeBookmarkTransfer browser={browser} />}
         {panel.section === "browser-reset" && <NativeHistoryTransfer browser={browser} />}
         {panel.section === "browser-reset" && <NativeHomeSettingsTransfer browser={browser} />}
+        {panel.section === "browser-autofill" && <PasswordSettings browser={browser} />}
         {panel.section === "browser-extensions" && <>
           {extensionMessage && <div className={`extension-alert ${extensionMessage.type}`} role={extensionMessage.type === "error" ? "alert" : "status"}>
             <span>{extensionMessage.text}</span>
