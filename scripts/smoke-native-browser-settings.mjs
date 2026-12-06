@@ -59,7 +59,7 @@ const evidence = resolve(process.env.KESTREL_NATIVE_SETTINGS_EVIDENCE || '.tmp/n
 await mkdir(evidence, { recursive: true, mode: 0o700 });
 const receipt = { version: 1, startedAt: new Date().toISOString(), candidate: app, candidateSha256: await candidateDigest(app), storageMode: storage.mode, launches: [], stops: [], phases: [] };
 const server = createHttpServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Owned URL canary</title><h1>Owned URL canary</h1>'); });
-const passwordFillHtml = '<!doctype html><title>Kestrel password fill canary</title><form><label>Login name <input id="username" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label></form>';
+const passwordFillHtml = '<!doctype html><title>Kestrel password fill canary</title><form><label>Login name <input id="username" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><label>First name <input id="given-name" autocomplete="given-name"></label><label>Email <input id="email" type="email" autocomplete="email" value="existing@example.invalid"></label></form>';
 const passwordFillServer = createHttpsServer({ key: await readFile(passwordFillKey), cert: await readFile(passwordFillCertificate) }, (req, res) => {
  if (req.url !== '/login') { res.writeHead(404); res.end(); return; }
  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(passwordFillHtml);
@@ -320,6 +320,45 @@ async function exerciseNativePasswordFill() {
  assert.equal(await wrongPage.locator('#username').inputValue(), '');
  assert.equal(await wrongPage.locator('#password').inputValue(), '');
  phase('native-password-fill-refuses-cross-origin');
+
+ currentOperation = 'save and fill generated personal info from the native Settings UI';
+ settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
+ await activateUi(settings);
+ await section('browser-autofill', 'Autofill and passwords');
+ await settings.locator('.password-profile-card > summary').click();
+ const profileForm = settings.locator('.autofill-profile-grid');
+ const firstName = `KestrelFirst${randomBytes(5).toString('hex')}`;
+ const email = `kestrel-${randomBytes(5).toString('hex')}@example.invalid`;
+ generatedFixtureValues.add(firstName);
+ generatedFixtureValues.add(email);
+ await profileForm.getByLabel('First name').fill(firstName);
+ await profileForm.getByLabel('Email').fill(email);
+ await profileForm.getByRole('button', { name: 'Save info', exact: true }).click();
+ await eventually(async () => (await settings.locator('.password-settings-message.success').innerText().catch(() => '')).includes('Form info saved securely on this Mac.'), 'Generated personal info was not saved from the native Settings UI');
+ const savedProfile = await settings.evaluate(() => window.kestrel.request({ type: 'autofill-profile-get' }));
+ assert(savedProfile.ok, savedProfile.error);
+ assert.equal(savedProfile.autofillProfile?.['given-name'], firstName);
+ assert.equal(savedProfile.autofillProfile?.email, email);
+
+ const activeTarget = await settings.evaluate(async targetUrl => {
+  const matches = (await chrome.tabs.query({})).filter(tab => tab.url === targetUrl);
+  if (matches.length !== 1 || !Number.isInteger(matches[0].id) || !Number.isInteger(matches[0].windowId)) return { ok: false, count: matches.length };
+  await chrome.windows.update(matches[0].windowId, { focused: true });
+  await chrome.tabs.update(matches[0].id, { active: true });
+  const [window, active] = await Promise.all([
+   chrome.windows.getLastFocused({ windowTypes: ['normal'] }),
+   chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+  ]);
+  return { ok: window?.focused === true && active.length === 1 && active[0].id === matches[0].id && active[0].url === targetUrl };
+ }, passwordFillUrl);
+ assert(activeTarget.ok, 'The generated HTTPS fixture must be the active page before personal-info fill.');
+ const fillProfileButton = settings.getByRole('button', { name: 'Fill matching empty fields', exact: true });
+ await fillProfileButton.evaluate(button => button.click());
+ await eventually(async () => (await settings.locator('.password-settings-message.success').innerText().catch(() => '')).includes('Filled saved info into matching empty fields on the active HTTPS page.'), 'Native personal-info fill did not complete from Settings');
+ loginPage = await pageFor(url => url === passwordFillUrl);
+ assert.equal(await loginPage.locator('#given-name').inputValue(), firstName);
+ assert.equal(await loginPage.locator('#email').inputValue(), 'existing@example.invalid', 'Native personal-info fill must preserve a prefilled field.');
+ phase('native-personal-info-vault-save-read-and-active-https-fill', { filledFields: 1, prefilledFieldsPreserved: true });
 }
 async function clickChromeRoute(sectionId, sectionLabel, buttonLabel, url, expectedWindow) {
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
@@ -332,13 +371,13 @@ async function clickChromeRoute(sectionId, sectionLabel, buttonLabel, url, expec
 try {
  if (storage.mode === 'production-vault') {
   // Keep the production-vault profile pristine until the native host creates
-  // its local vault. This mode focuses on the password action; the default
-  // test-key mode below retains the full settings and startup-URL canary.
+  // its local vault. This mode focuses on password and personal-info vault
+  // actions; the default test-key mode below retains the full settings canary.
   await start();
   await exerciseNativePasswordFill();
   await stop();
   receipt.fixtureStorage = await captureNativeBrowserFixtureStorage({ profile, storage });
-  receipt.scope = 'Generated production-vault profile; exact-origin password fill, nonempty-field preservation, cross-origin refusal, and cleanup.';
+  receipt.scope = 'Generated production-vault profile; exact-origin password fill, protected personal-info save/read/fill, refusal checks, and cleanup.';
   receipt.result = 'passed';
  } else {
  const cold = `${origin}/cold`; await start(cold);
