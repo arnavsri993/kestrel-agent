@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <Sparkle/Sparkle.h>
 
 #include <algorithm>
@@ -2797,6 +2798,123 @@ class KestrelClient : public CefClient,
     callback->Success("{\"ok\":false,\"error\":\"" + error + "\"}");
   }
 
+  void RequestPasswordUserPresence(const std::string& reason,
+                                   std::function<void(bool)> completion) {
+    LAContext* context = [[LAContext alloc] init];
+    NSError* availability_error = nil;
+    if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                              error:&availability_error]) {
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(false); });
+      return;
+    }
+    NSString* localized_reason =
+        [NSString stringWithUTF8String:reason.c_str()];
+    if (!localized_reason) {
+      completion(false);
+      return;
+    }
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
+            localizedReason:localized_reason
+                      reply:^(BOOL success, NSError* authentication_error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          completion(success == YES);
+          [context invalidate];
+        });
+    }];
+  }
+
+  void CompleteNativePasswordAction(const std::string& type,
+                                    const std::string& password_id,
+                                    BridgeCallback callback) {
+    if (!callback || closing_ || !native_browser_vault_opened_) return;
+    auto clear_sensitive = [](std::string* value) {
+      if (!value) return;
+      volatile char* data = value->data();
+      for (size_t n = value->size(); n; --n) *data++ = 0;
+      value->clear();
+    };
+    std::vector<NativeBrowserPassword> entries;
+    std::string error;
+    if (!native_browser_vault_.ReadPasswords(&entries, &error)) {
+      RespondNativeError(callback, error.empty()
+          ? "Kestrel could not read the protected saved password." : error);
+      return;
+    }
+    const auto entry = std::find_if(
+        entries.begin(), entries.end(), [&](const NativeBrowserPassword& item) {
+          return item.id == password_id;
+        });
+    if (entry == entries.end()) {
+      for (NativeBrowserPassword& item : entries)
+        clear_sensitive(&item.password);
+      RespondNativeError(callback, "That saved login no longer exists.");
+      return;
+    }
+    NSString* password = [[NSString alloc]
+        initWithBytes:entry->password.data()
+               length:entry->password.size()
+             encoding:NSUTF8StringEncoding];
+    for (NativeBrowserPassword& item : entries)
+      clear_sensitive(&item.password);
+    entries.clear();
+    if (!password) {
+      RespondNativeError(callback,
+                         "Kestrel could not read the saved password.");
+      return;
+    }
+
+    if (type == "password-copy") {
+      NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+      [pasteboard clearContents];
+      if (![pasteboard setString:password forType:NSPasteboardTypeString]) {
+        RespondNativeError(callback,
+                           "Kestrel could not copy the saved password.");
+        return;
+      }
+      const NSInteger copied_change_count = pasteboard.changeCount;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+                     dispatch_get_main_queue(), ^{
+        NSPasteboard* current = [NSPasteboard generalPasteboard];
+        if (current.changeCount == copied_change_count)
+          [current clearContents];
+      });
+    } else if (type == "password-reveal") {
+      NSAlert* alert = [[NSAlert alloc] init];
+      alert.messageText = @"Saved password";
+      alert.informativeText = [NSString stringWithFormat:
+          @"%@\n\nShown after local device verification. Anyone who can see this window can read it.",
+          password];
+      [alert addButtonWithTitle:@"Done"];
+      [alert runModal];
+      alert.informativeText = @"";
+    } else {
+      password = nil;
+      RespondNativeError(callback, "This saved-password action is unavailable.");
+      return;
+    }
+    password = nil;
+    callback->Success("{\"ok\":true}");
+  }
+
+  void DispatchNativePasswordAction(const std::string& type,
+                                    const std::string& password_id,
+                                    BridgeCallback callback) {
+    CefRefPtr<KestrelClient> keep_alive(this);
+    const std::string reason = type == "password-copy"
+        ? "Copy a saved password" : "Reveal a saved password";
+    RequestPasswordUserPresence(reason, [keep_alive, type, password_id, callback](
+                                            bool verified) mutable {
+      if (!keep_alive || keep_alive->closing_) return;
+      if (!verified) {
+        keep_alive->RespondNativeError(
+            callback,
+            "Local device verification was not completed. No password was exposed.");
+        return;
+      }
+      keep_alive->CompleteNativePasswordAction(type, password_id, callback);
+    });
+  }
+
   void ShutdownBridge(CefRefPtr<CefBrowser> browser) {
     if (!bridge_router_ || bridge_shutdown_pending_) return;
     // This call is required by CEF's router contract. It cancels queries for
@@ -3809,6 +3927,22 @@ class KestrelClient : public CefClient,
 
       if (type == "password-list") {
         respond_with_passwords();
+        return true;
+      }
+
+      if (type == "password-copy" || type == "password-reveal") {
+        if (request->GetType("passwordId") != VTYPE_STRING) {
+          RespondNativeError(callback, "Saved password ID is invalid.");
+          return true;
+        }
+        const std::string password_id =
+            request->GetString("passwordId").ToString();
+        if (password_id.empty() || password_id.size() > 128 ||
+            password_id.find('\0') != std::string::npos) {
+          RespondNativeError(callback, "Saved password ID is invalid.");
+          return true;
+        }
+        DispatchNativePasswordAction(type, password_id, callback);
         return true;
       }
 
