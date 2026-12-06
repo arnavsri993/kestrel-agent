@@ -110,6 +110,14 @@ async function createHelperBundles({ helperExecutable, frameworks }) {
 		await mkdir(dirname(executable), { recursive: true });
 		await copyFile(helperExecutable, executable);
 		await chmod(executable, 0o755);
+		// CEF helper binaries run from a nested app bundle. Resolve frameworks
+		// embedded by Kestrel itself (including Sparkle) from the outer app's
+		// Contents/Frameworks directory as well as the helper's local directory.
+		run("/usr/bin/install_name_tool", [
+			"-add_rpath",
+			"@executable_path/../../../",
+			executable,
+		]);
 		await writeFile(
 			info,
 			template
