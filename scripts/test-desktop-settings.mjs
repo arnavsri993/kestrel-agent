@@ -186,6 +186,10 @@ try {
   );
   for (const width of [1800, 1000, 600]) {
     await page.setViewportSize({ width, height: 1000 });
+    await page.waitForFunction((expectedWidth) => window.innerWidth === expectedWidth, width);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     for (const section of sections) {
       await selectSettingsSection(page, section.value, section.label);
       const overflow = await page.locator(".settings-content").evaluate((element) => ({

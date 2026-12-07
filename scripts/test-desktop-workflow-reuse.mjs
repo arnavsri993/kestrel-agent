@@ -104,6 +104,10 @@ try {
 	await page.reload();
 	await page.locator("#runtime-prompt").waitFor();
 
+	await page.locator("#browser-agent-toggle").click();
+	await page.waitForFunction(
+		() => !document.querySelector(".ai-browser-app")?.classList.contains("agent-sidebar-collapsed"),
+	);
 	await page.getByRole("button", { name: /^Model:/ }).click();
 	const modelMenu = page.getByRole("dialog", {
 		name: "Choose a provider, account, model, and thinking level",
