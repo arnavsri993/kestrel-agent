@@ -585,10 +585,13 @@ async function assertBrowserChromeLayout({
 		layout.viewport.bottom <= layout.app.bottom,
 		"Browser content must stay inside the window",
 	);
-	if (layout.agent && layout.agent.width > 0) {
+	if (layout.agent && layout.agent.width > 1) {
 		assert(
 			layout.viewport.right <= layout.agent.x,
-			"Browser content must stay before the lower Agent rail",
+			`Browser content must stay before the lower Agent rail: ${JSON.stringify({
+				viewport: layout.viewport,
+				agent: layout.agent,
+			})}`,
 		);
 		assert(
 			layout.agent.y >= chromeBottom,

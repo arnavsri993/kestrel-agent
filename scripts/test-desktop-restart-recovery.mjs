@@ -209,6 +209,11 @@ try {
 	});
 	await page.reload();
 	await page.locator("#runtime-prompt").waitFor();
+	const agentToggle = page.locator("#browser-agent-toggle");
+	if ((await agentToggle.getAttribute("aria-expanded")) !== "true") {
+		await agentToggle.click();
+	}
+	await page.locator('#browser-agent-toggle[aria-expanded="true"]').waitFor();
 	await page.getByRole("button", { name: /^Model:/ }).click();
 	const menu = page.getByRole("dialog", {
 		name: "Choose a provider, account, model, and thinking level",
