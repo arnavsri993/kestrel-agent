@@ -60,9 +60,16 @@ await mkdir(evidence, { recursive: true, mode: 0o700 });
 const receipt = { version: 1, startedAt: new Date().toISOString(), candidate: app, candidateSha256: await candidateDigest(app), storageMode: storage.mode, launches: [], stops: [], phases: [] };
 const server = createHttpServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>Owned URL canary</title><h1>Owned URL canary</h1>'); });
 const passwordFillHtml = '<!doctype html><title>Kestrel password fill canary</title><form><label>Login name <input id="username" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><label>First name <input id="given-name" autocomplete="given-name"></label><label>Email <input id="email" type="email" autocomplete="email" value="existing@example.invalid"></label></form>';
+const passwordSaveHtml = '<!doctype html><title>Kestrel password save canary</title><form method="post" action="/signed-in"><label>Login name <input id="save-username" name="username" type="email" autocomplete="username" required></label><label>Password <input id="save-password" name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>';
 const passwordFillServer = createHttpsServer({ key: await readFile(passwordFillKey), cert: await readFile(passwordFillCertificate) }, (req, res) => {
- if (req.url !== '/login') { res.writeHead(404); res.end(); return; }
- res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(passwordFillHtml);
+	if (req.url === '/signed-in' && req.method === 'POST') {
+		req.resume();
+		res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end('<!doctype html><title>Signed in</title><h1>Signed in</h1>');
+		return;
+	}
+	const body = req.url === '/login' ? passwordFillHtml : req.url === '/save-login' ? passwordSaveHtml : undefined;
+	if (!body) { res.writeHead(404); res.end(); return; }
+	res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(body);
 });
 await Promise.all([
  new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); }),
@@ -71,7 +78,9 @@ await Promise.all([
 const origin = `http://127.0.0.1:${server.address().port}`;
 const passwordFillOrigin = `https://127.0.0.1:${passwordFillServer.address().port}`;
 const passwordFillUrl = `${passwordFillOrigin}/login`;
+const passwordSaveUrl = `${passwordFillOrigin}/save-login`;
 let child, browser, endpoint, output = '', home, settings;
+let passwordSaveFixtureUsername;
 let currentOperation = 'launch native Chromium candidate';
 const generatedFixtureValues = new Set();
 const phase = (name, details = {}) => { receipt.phases.push({ phase: name, passed: true, ...details }); currentOperation = name; console.log(`PASS ${name}`); };
@@ -264,7 +273,7 @@ async function exerciseNativePasswordFill() {
 	// Attaching to the new Settings target may reconnect CDP, so reacquire the
 	// login page handle before using it again.
 	loginPage = await pageFor(url => url === passwordFillUrl);
- await section('browser-autofill', 'Autofill and passwords');
+ await section('browser-autofill', 'Autofill');
  await settings.locator('.password-add-card > summary').click();
  const addForm = settings.locator('.password-add-form');
  const username = `kestrel-fill-${randomBytes(5).toString('hex')}`;
@@ -324,7 +333,7 @@ async function exerciseNativePasswordFill() {
  currentOperation = 'save and fill generated personal info from the native Settings UI';
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await activateUi(settings);
- await section('browser-autofill', 'Autofill and passwords');
+ await section('browser-autofill', 'Autofill');
  await settings.locator('.password-profile-card > summary').click();
  const profileForm = settings.locator('.autofill-profile-grid');
  const firstName = `KestrelFirst${randomBytes(5).toString('hex')}`;
@@ -360,6 +369,61 @@ async function exerciseNativePasswordFill() {
  assert.equal(await loginPage.locator('#email').inputValue(), 'existing@example.invalid', 'Native personal-info fill must preserve a prefilled field.');
  phase('native-personal-info-vault-save-read-and-active-https-fill', { filledFields: 1, prefilledFieldsPreserved: true });
 }
+async function exerciseNativePasswordSave() {
+	currentOperation = 'capture, dismiss, and explicitly save a generated HTTPS login';
+	const username = `kestrel-save-${randomBytes(5).toString('hex')}@example.invalid`;
+	const password = `Kestrel-${randomBytes(24).toString('base64url')}`;
+	passwordSaveFixtureUsername = username;
+	generatedFixtureValues.add(username);
+	generatedFixtureValues.add(password);
+	home = await pageFor(url => /^chrome-extension:\/\/[^/]+\/index\.html$/.test(url));
+	const nativeHomeUrl = home.url();
+	const created = await home.evaluate(input => window.kestrel.request({ type: 'browser-create-tab', input, active: true }), passwordSaveUrl);
+	assert(created.ok, created.error);
+	let page = await pageFor(url => url === passwordSaveUrl);
+	const signedInUrl = `${passwordFillOrigin}/signed-in`;
+	const submitLogin = async () => {
+		await page.locator('#save-username').fill(username);
+		await page.locator('#save-password').fill(password);
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+		await eventually(() => page.url() === signedInUrl, 'HTTPS login did not reach the successful destination');
+	};
+	await submitLogin();
+	let prompt = await pageFor(url => /^chrome-extension:\/\/[^/]+\/index\.html\?passwordOverlay=1&passwordPromptId=[0-9a-f-]{36}$/i.test(url));
+	home = await pageFor(url => url === nativeHomeUrl);
+	page = await pageFor(url => url === signedInUrl);
+	await prompt.getByRole('dialog', { name: 'Save password' }).waitFor();
+	assert(!prompt.url().includes(username) && !prompt.url().includes(password), 'Password details must never appear in the popup URL');
+	assert(!(await prompt.locator('.password-overlay-card').innerText()).includes(password), 'The saved secret must never appear in the prompt text');
+	await prompt.getByRole('button', { name: 'Not now', exact: true }).click();
+	await eventually(async () => !(await cdpTargets()).some(target => target.type === 'page' && target.url === prompt.url()), 'Dismissed password prompt did not close');
+	let listing = await home.evaluate(() => window.kestrel.request({ type: 'password-list' }));
+	assert(listing.ok && !listing.passwords.some(entry => entry.username === username), 'Dismissing the prompt must not save the login');
+	phase('native-password-save-prompt-dismiss-does-not-write');
+
+	await page.goto(passwordSaveUrl);
+	await page.locator('#save-password').waitFor();
+	await submitLogin();
+	prompt = await pageFor(url => /^chrome-extension:\/\/[^/]+\/index\.html\?passwordOverlay=1&passwordPromptId=[0-9a-f-]{36}$/i.test(url));
+	home = await pageFor(url => url === nativeHomeUrl);
+	page = await pageFor(url => url === signedInUrl);
+	await prompt.getByRole('dialog', { name: 'Save password' }).waitFor();
+	assert(!(await prompt.locator('.password-overlay-card').innerText()).includes(password));
+	await prompt.getByRole('button', { name: 'Save password', exact: true }).click();
+	await eventually(async () => {
+		listing = await home.evaluate(() => window.kestrel.request({ type: 'password-list' }));
+		return listing.ok && listing.passwords.some(entry => entry.origin === passwordFillOrigin && entry.username === username);
+	}, 'Explicit save did not add the submitted HTTPS login');
+	phase('native-password-save-explicit-confirmation', { origin: passwordFillOrigin });
+}
+async function assertNativePasswordSavePersisted() {
+	assert(passwordSaveFixtureUsername, 'The generated password-save login was not recorded.');
+	await eventually(async () => {
+		const listing = await home.evaluate(() => window.kestrel.request({ type: 'password-list' }));
+		return listing.ok && listing.passwords.some(entry => entry.origin === passwordFillOrigin && entry.username === passwordSaveFixtureUsername);
+	}, 'Explicitly saved login did not survive a native browser restart');
+	phase('native-password-save-survives-restart', { origin: passwordFillOrigin });
+}
 async function clickChromeRoute(sectionId, sectionLabel, buttonLabel, url, expectedWindow) {
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await activateUi(settings); await section(sectionId, sectionLabel);
@@ -375,9 +439,13 @@ try {
   // actions; the default test-key mode below retains the full settings canary.
   await start();
   await exerciseNativePasswordFill();
+  await exerciseNativePasswordSave();
+  await stop();
+  await start();
+  await assertNativePasswordSavePersisted();
   await stop();
   receipt.fixtureStorage = await captureNativeBrowserFixtureStorage({ profile, storage });
-  receipt.scope = 'Generated production-vault profile; exact-origin password fill, protected personal-info save/read/fill, refusal checks, and cleanup.';
+  receipt.scope = 'Generated production-vault profile; submitted HTTPS password capture and confirmation, exact-origin password fill, protected personal-info save/read/fill, restart persistence, refusal checks, and cleanup.';
   receipt.result = 'passed';
  } else {
  const cold = `${origin}/cold`; await start(cold);
@@ -545,6 +613,7 @@ try {
  await clickChromeRoute('browser-downloads', 'Downloads', 'Open Download settings', 'chrome://settings/downloads', ownerWindow);
  phase('browser-settings-downloads-and-companion');
  await exerciseNativePasswordFill();
+ await exerciseNativePasswordSave();
  settings = await pageFor(url => /index\.html\?app=settings(?:&|$)/.test(url));
  await activateUi(settings); await section('browser-appearance', 'Appearance & new tab');
  const png = imageFixture(); assert(png.length > 1024 * 1024 && png.length < 5 * 1024 * 1024);
@@ -555,6 +624,7 @@ try {
  await settings.screenshot({ path: join(evidence, 'home-image.png') }); phase('home-image-upload', { bytes: png.length });
  currentOperation = 'stop and restart candidate to verify persisted Home image and search settings';
  await stop(); await start();
+ await assertNativePasswordSavePersisted();
  const restoredComputer = await home.evaluate(() => window.kestrel.request({ type: 'computer-use-status' }));
  assert(restoredComputer.ok && restoredComputer.computerUseStatus?.enabled === false && restoredComputer.computerUseStatus.captureReady === false && restoredComputer.computerUseStatus.controlReady === false, 'Desktop opt-out did not survive restart');
  phase('native-computer-use-opt-out-persists-after-restart');

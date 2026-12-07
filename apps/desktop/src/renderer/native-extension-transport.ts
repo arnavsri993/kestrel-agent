@@ -151,6 +151,8 @@ if (nativeChromiumSurface && runtime) {
 	const port = runtime.connect({ name: "kestrel-ui" });
 	let sequence = 0;
 	let closed = false;
+	let hasPasswordPrompt = false;
+	let currentPasswordPrompt: unknown;
 	const pending = new Map<number, { resolve: (value: RendererResponse) => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> }>();
 	const listeners = new Map<string, Set<(value: unknown) => void>>();
 	port.onMessage.addListener((message) => {
@@ -161,6 +163,7 @@ if (nativeChromiumSurface && runtime) {
 			pending.delete(message.id);
 			request.resolve(message.response);
 		} else if (message?.kind === "event" && typeof message.channel === "string") {
+			if (message.channel === "password-prompt") { hasPasswordPrompt = true; currentPasswordPrompt = message.event; }
 			for (const listener of listeners.get(message.channel) ?? []) listener(message.event);
 		}
 	});
@@ -197,6 +200,7 @@ if (nativeChromiumSurface && runtime) {
 			const group = listeners.get(channel) ?? new Set();
 			listeners.set(channel, group);
 			group.add(listener);
+			if (channel === "password-prompt" && hasPasswordPrompt) listener(currentPasswordPrompt);
 			return () => { group.delete(listener); if (!group.size) listeners.delete(channel); };
 		},
 	};

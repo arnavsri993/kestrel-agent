@@ -23,14 +23,15 @@ export function PasswordOverlay() {
 	useEffect(() => window.kestrel.onPasswordPrompt(setPrompt), []);
 
 	useEffect(() => {
+		const submissionId = prompt?.candidate?.submissionId;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape") return;
 			event.preventDefault();
-			void window.kestrel.request({ type: "password-dismiss" }).catch(() => undefined);
+			void window.kestrel.request({ type: "password-dismiss", ...(submissionId ? { submissionId } : {}) }).catch(() => undefined);
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, []);
+	}, [prompt?.candidate?.submissionId]);
 
 	useEffect(() => {
 		setChooseFields(false);
@@ -80,6 +81,7 @@ export function PasswordOverlay() {
 			const response = await window.kestrel.request({
 				type: "password-save-suggestion",
 				username: saveUsername,
+				...(saveCandidate?.submissionId ? { submissionId: saveCandidate.submissionId } : {}),
 			});
 			if (!response.ok)
 				throw new Error("The password could not be saved. Try again.");
@@ -137,7 +139,7 @@ export function PasswordOverlay() {
 	}
 
 	async function dismiss() {
-		await window.kestrel.request({ type: "password-dismiss" }).catch(() => undefined);
+		await window.kestrel.request({ type: "password-dismiss", ...(saveCandidate?.submissionId ? { submissionId: saveCandidate.submissionId } : {}) }).catch(() => undefined);
 	}
 
 	async function markNeverSave() {
@@ -146,6 +148,7 @@ export function PasswordOverlay() {
 		try {
 			const response = await window.kestrel.request({
 				type: "password-mark-never-save",
+				...(saveCandidate?.submissionId ? { submissionId: saveCandidate.submissionId } : {}),
 			});
 			if (!response.ok) throw new Error("The never-save setting could not be updated.");
 		} catch (cause) {
@@ -256,6 +259,7 @@ export function PasswordOverlay() {
 								autoComplete="username"
 								maxLength={500}
 								spellCheck={false}
+								autoFocus
 								aria-describedby="password-save-security-note"
 							/>
 						</div>

@@ -3922,6 +3922,8 @@ export type PasswordFormField = z.infer<typeof PasswordFormFieldSchema>;
 export const PasswordSaveCandidateSchema = z.object({
 	/** The login name is safe to show in the save-password confirmation. */
 	username: z.string().max(500),
+	/** Opaque, short-lived handle for a candidate kept by the native browser worker. */
+	submissionId: z.string().uuid().optional(),
 });
 export type PasswordSaveCandidate = z.infer<typeof PasswordSaveCandidateSchema>;
 
@@ -5259,10 +5261,10 @@ export const RendererRequestSchema = z.union([
 		passwordId: PasswordEntryIdSchema,
 		fieldId: z.string().regex(/^field-[0-9]+$/),
 	}),
-	z.object({ type: z.literal("password-save-suggestion"), username: z.string().max(500).optional() }),
-	z.object({ type: z.literal("password-mark-never-save") }),
+	z.object({ type: z.literal("password-save-suggestion"), username: z.string().max(500).optional(), submissionId: z.string().uuid().optional() }),
+	z.object({ type: z.literal("password-mark-never-save"), submissionId: z.string().uuid().optional() }),
 	z.object({ type: z.literal("password-generate") }),
-	z.object({ type: z.literal("password-dismiss") }),
+	z.object({ type: z.literal("password-dismiss"), submissionId: z.string().uuid().optional() }),
 	z.object({ type: z.literal("payment-list") }),
 	z.object({
 		type: z.literal("payment-save"),

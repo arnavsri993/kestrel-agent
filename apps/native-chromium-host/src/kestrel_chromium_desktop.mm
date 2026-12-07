@@ -797,6 +797,7 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
       cef_arguments.push_back(argv[i]);
       if (arg == "--kestrel-chromium-desktop" || arg == "--kestrel-durable-profile" ||
           arg == "--kestrel-test-profile-key" || arg == "--kestrel-native-toolbar" ||
+          arg == "--ignore-certificate-errors" || arg == "--enable-automation" ||
           arg.rfind("-psn_", 0) == 0 || arg.find('=') != std::string::npos) continue;
       skip_option_value = true;
       continue;

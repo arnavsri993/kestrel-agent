@@ -22,6 +22,8 @@ class BookmarkLimitError extends Error {}
 
 const HOME_TRANSFER_REQUESTS = new Set(["browser-plan-home-settings-import", "browser-apply-home-settings-import", "browser-discard-home-settings-import", "browser-undo-home-settings-import"]);
 const HOME_SETTINGS_KEYS = ["newTabBackground", "newTabBackgroundCustomDataUrl", "newTabShortcuts", "newTabGreetingActivity", "newTabWidgets"];
+const PASSWORD_SAVE_SETTINGS_KEYS = ["passwordAutofillEnabled", "offerToSavePasswords", "autoSavePasswords", "autofillPasswords", "autofillUsernames", "offerStrongPasswords", "neverSavePasswordOrigins", "autofillProfileEnabled", "autoSaveFormInfo"];
+const PERSISTED_SETTINGS_KEYS = [...HOME_SETTINGS_KEYS, ...PASSWORD_SAVE_SETTINGS_KEYS];
 
 // Normalize the Kestrel UI's complete settings shape. Chromium-owned
 // preferences remain native; unsupported writes fail rather than reporting
@@ -252,8 +254,34 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 		// Ignore old compatibility fields in storage. They were never applied to
 		// Chromium, and must not override native browser preferences or searches.
 		return UserBrowserSettingsSchema.parse({ ...DEFAULT_SETTINGS,
-			...Object.fromEntries(HOME_SETTINGS_KEYS.filter(key => value && Object.hasOwn(value, key)).map(key => [key, value[key]])),
+			...Object.fromEntries(PERSISTED_SETTINGS_KEYS.filter(key => value && Object.hasOwn(value, key)).map(key => [key, value[key]])),
 		});
+	}
+	async function passwordSaveSettings() {
+		const settings = await homeSettings();
+		return Object.fromEntries(PASSWORD_SAVE_SETTINGS_KEYS.map(key => [key, settings[key]]));
+	}
+	async function updatePasswordSaveSettings(patch) {
+		if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !PASSWORD_SAVE_SETTINGS_KEYS.includes(key)))
+			throw new Error("Only password and form-fill settings can be changed here.");
+		const work = homeSettingsQueue.then(async () => {
+			const current = await homeSettings();
+			const next = UserBrowserSettingsSchema.parse({ ...current, ...patch });
+			const raw = await stored(SETTINGS_KEY, {});
+			if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Password settings are unavailable.");
+			const updated = { ...raw };
+			for (const key of Object.keys(patch)) updated[key] = next[key];
+			await persist(SETTINGS_KEY, updated);
+			await emitState();
+			return passwordSaveSettings();
+		});
+		homeSettingsQueue = work.catch(() => undefined);
+		return work;
+	}
+	async function tabIdentity(chromeTabId) {
+		const tab = await invoke(chromeApi.tabs, "get", chromeTabId);
+		const map = await tabMap([tab]);
+		return map[String(chromeTabId)];
 	}
 	function assertSearchAvailable(address) {
 		if (address.query && typeof chromeApi.search?.query !== "function")
@@ -572,7 +600,7 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
       // Revalidate unnormalized source so schema stripping cannot hide fields.
       return homeTransfer({ ...parsed.data, ...(input.type === "browser-plan-home-settings-import" ? { settings: input.settings } : {}) });
      }
-     const allowed = new Set(HOME_SETTINGS_KEYS);
+	    const allowed = new Set(PERSISTED_SETTINGS_KEYS);
      const current = await homeSettings();
      const next = UserBrowserSettingsSchema.parse(input.settings);
      const changed = Object.keys(next).filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
@@ -580,7 +608,7 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
      const raw = await stored(SETTINGS_KEY, {});
      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Home settings are unavailable.");
      const updated = { ...raw };
-     for (const key of HOME_SETTINGS_KEYS) { if (next[key] === undefined) delete updated[key]; else updated[key] = next[key]; }
+	    for (const key of PERSISTED_SETTINGS_KEYS) { if (next[key] === undefined) delete updated[key]; else if (Object.hasOwn(input.settings ?? {}, key)) updated[key] = next[key]; }
      await persist(SETTINGS_KEY, updated); await emitState(); return response();
     });
     homeSettingsQueue = work.catch(() => undefined);
@@ -1044,5 +1072,5 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 		focusedWindowId = window.id;
 		return { tabId: tab.id, windowId: window.id };
 	}
-	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, fillAutofillProfile, fillPasswordPage, openExternalUrl, openNativeWindow };
+	return { handles: (type) => SUPPORTED.has(type), request, backend, loginCode, fillAutofillProfile, fillPasswordPage, openExternalUrl, openNativeWindow, passwordSaveSettings, updatePasswordSaveSettings, tabIdentity };
 }

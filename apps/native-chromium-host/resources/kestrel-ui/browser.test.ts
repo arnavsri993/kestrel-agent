@@ -659,6 +659,16 @@ describe("native first-party browser adapter", () => {
 		expect((await restored.request({ type: "browser-update-settings", settings: { ...saved, newTabBackground: "graphite", newTabBackgroundCustomDataUrl: undefined } }, sender)).ok).toBe(true);
 		expect((await restored.request({ type: "browser-get-state" }, sender)).browserState.settings).not.toHaveProperty("newTabBackgroundCustomDataUrl");
 	});
+	it("persists native password save choices across browser worker restarts", async () => {
+		const { chrome, storage } = makeChrome();
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+		const initial = (await adapter.request({ type: "browser-get-state" }, sender)).browserState.settings;
+		const changed = { ...initial, offerToSavePasswords: false, autoSavePasswords: false, neverSavePasswordOrigins: ["https://example.com"] };
+		expect((await adapter.request({ type: "browser-update-settings", settings: changed }, sender)).ok).toBe(true);
+		expect(storage["kestrel.native.browser.settings.v1"]).toMatchObject({ offerToSavePasswords: false, neverSavePasswordOrigins: ["https://example.com"] });
+		const restarted = createBrowserAdapter(chrome, { uiUrl });
+		expect((await restarted.request({ type: "browser-get-state" }, sender)).browserState.settings).toMatchObject({ offerToSavePasswords: false, autoSavePasswords: false, neverSavePasswordOrigins: ["https://example.com"] });
+	});
 	it("serializes Home imports with ordinary settings writes and refuses stale approval", async () => {
 		const { chrome, storage } = makeChrome(), adapter = createBrowserAdapter(chrome, { uiUrl });
 		const key = "kestrel.native.browser.settings.v1";
