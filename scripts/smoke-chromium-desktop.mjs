@@ -22,6 +22,7 @@ import {hasSingleToolbarInvocation,invocationHistogram,readToolbarInvocation} fr
 import {storeVersionIsNewer} from './native-store-version.mjs';
 import {finalizeStoreUpdateFixture} from './native-store-update-finalization.mjs';
 import {CEF_VERSION} from './prepare-native-chromium-runtime.mjs';
+import {selectSettingsSection} from './desktop-browser-test-helpers.mjs';
 
 let receipt,terminalSealed=false;
 const cancellation=createNativeDesktopCancellation({onCancel:error=>{
@@ -460,8 +461,7 @@ try{
  if(providers)providerEvidence=await nativeProviderCanary({settings,home,profile,evidence,receipt,endpoint});
  if(process.env.KESTREL_TEST_REAL_CODEX==='1')codexEvidence=await nativeCodexCanary({settings,home,evidence,receipt});
  await settings.bringToFront();
- await settings.getByRole('tab',{name:'Browser',exact:true}).click();
- await settings.getByRole('combobox',{name:'Browser settings section',exact:true}).selectOption('browser-extensions');
+ await selectSettingsSection(settings,'browser-extensions','Extensions');
  await settings.locator('[data-settings-panel="browser-extensions"]').waitFor();
  assert.equal(await settings.getByRole('button',{name:'Review from Web Store',exact:true}).count(),1);
  await settings.screenshot({path:join(evidence,'extensions-settings.png')});

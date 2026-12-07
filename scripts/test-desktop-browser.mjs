@@ -1754,14 +1754,32 @@ try {
 		name: "Chrome Web Store installation",
 	});
 	await storeInstallBar.waitFor();
-	const reviewAndAdd = storeInstallBar.getByRole("button", {
-		name: "Review & add",
+	const extensionInventory = await page.evaluate(() =>
+		window.kestrel.request({ type: "browser-list-extensions" }),
+	);
+	assert.ok(
+		extensionInventory.ok && Array.isArray(extensionInventory.extensions),
+		"The browser extension inventory must load before checking its Store action.",
+	);
+	const installedStoreExtension = extensionInventory.extensions.find(
+		(extension) => extension.id === storeExtensionId,
+	);
+	if (verifyRealChromeWebStoreInstall) {
+		assert.equal(
+			installedStoreExtension,
+			undefined,
+			"The real Store install canary requires a fresh profile without JSON Formatter installed.",
+		);
+	}
+	const storeActionName = installedStoreExtension ? "Check updates" : "Review & add";
+	const storeAction = storeInstallBar.getByRole("button", {
+		name: storeActionName,
 		exact: true,
 	});
-	await reviewAndAdd.waitFor();
-	assert.equal(await reviewAndAdd.isEnabled(), true);
+	await storeAction.waitFor();
+	assert.equal(await storeAction.isEnabled(), true);
 	if (verifyRealChromeWebStoreInstall) {
-		await reviewAndAdd.click();
+		await storeAction.click();
 		const compatibilityDialog = page.getByRole("dialog", {
 			name: "Review extension",
 			exact: true,
@@ -3473,7 +3491,7 @@ try {
 		`Visible browser smoke passed: independent tabs/tasks, agent task resume, horizontal and vertical tab keyboard layouts, native bounds, navigation, history, context, approval-gated actions, AX/screenshot, popup tabs, full Kestrel detached windows, downloads, search settings, extension-store navigation and ${
 			verifyRealChromeWebStoreInstall
 				? "reviewed extension installation"
-				: "Review & add affordance"
+					: `${storeActionName} affordance`
 		}, hidden-view routing, and restart restore.\n`,
 	);
 } catch (error) {
