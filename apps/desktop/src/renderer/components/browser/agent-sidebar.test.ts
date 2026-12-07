@@ -1,12 +1,29 @@
 import type { RuntimeSession } from "@kestrel/shared-types";
 import { describe, expect, it } from "vitest";
 import {
+	agentSidebarStartsOpen,
 	recentSidebarSessions,
 	sidebarActiveDestination,
 	sidebarApprovalsNavTarget,
 	sidebarReviewTarget,
 	sidebarReviewVisible,
 } from "./agent-sidebar";
+
+describe("agent sidebar preference", () => {
+	function storageWithPreference(preference: string | null) {
+		return {
+			getItem(key: string) {
+				return key === "kestrel:agent-sidebar" ? preference : null;
+			},
+		};
+	}
+
+	it("starts collapsed until the user opens the Agent pane", () => {
+		expect(agentSidebarStartsOpen(storageWithPreference(null))).toBe(false);
+		expect(agentSidebarStartsOpen(storageWithPreference("collapsed"))).toBe(false);
+		expect(agentSidebarStartsOpen(storageWithPreference("open"))).toBe(true);
+	});
+});
 
 function session(
 	id: string,

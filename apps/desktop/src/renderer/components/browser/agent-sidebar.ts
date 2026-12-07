@@ -3,6 +3,12 @@ import { parseKestrelAppPage } from "../../../utility/browser-app-pages";
 
 export const SIDEBAR_RECENT_LIMIT = 3;
 
+export function agentSidebarStartsOpen(
+	storage: Pick<Storage, "getItem">,
+): boolean {
+	return storage.getItem("kestrel:agent-sidebar") === "open";
+}
+
 export type SidebarDestination =
 	| "browser"
 	| "scheduled"

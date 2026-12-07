@@ -20,6 +20,24 @@ try {
  await page.reload();
  await page.locator("#new-tab-title").waitFor();
  await application.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows().find((win) => !win.webContents.getURL().includes("petOverlay")); win.setSize(1440, 1000); win.show(); win.focus(); });
+ const appShell = page.locator(".ai-browser-app");
+ const agentToggle = page.locator("#browser-agent-toggle");
+ assert(await appShell.evaluate((node) => node.classList.contains("agent-sidebar-collapsed")), "The empty Agent pane should start collapsed");
+ assert.equal(await agentToggle.getAttribute("aria-expanded"), "false");
+ await agentToggle.focus();
+ await page.keyboard.press("Enter");
+ await page.waitForFunction(() => !document.querySelector(".ai-browser-app")?.classList.contains("agent-sidebar-collapsed"));
+ assert.equal(await agentToggle.getAttribute("aria-expanded"), "true", "The toolbar button should open the Agent pane from the keyboard");
+ await page.waitForFunction(() => document.activeElement?.id === "runtime-prompt");
+ await agentToggle.focus();
+ await page.keyboard.press("Enter");
+ await page.waitForFunction(() => document.querySelector(".ai-browser-app")?.classList.contains("agent-sidebar-collapsed"));
+ assert.equal(await agentToggle.getAttribute("aria-expanded"), "false");
+ await page.waitForFunction(() => document.activeElement?.id === "browser-agent-toggle");
+ assert.equal(await page.evaluate(() => localStorage.getItem("kestrel:agent-sidebar")), "collapsed");
+ await page.reload();
+ await page.locator("#new-tab-title").waitFor();
+ assert(await appShell.evaluate((node) => node.classList.contains("agent-sidebar-collapsed")), "The saved collapsed preference should persist after reload");
  await page.evaluate(async () => {
   const state = await window.kestrel.request({ type: "browser-get-state" });
   const result = await window.kestrel.request({ type: "browser-update-settings", settings: { ...state.browserState.settings, newTabBackground: "mountains" } });
@@ -94,5 +112,5 @@ try {
  const after = await page.evaluate(async () => (await window.kestrel.request({ type: "runtime-list-sessions" })).sessions.map(item => item.id));
  assert.deepEqual(after.sort(), before.sort(), "Continue must preserve session identity without creating a new task");
  assert.deepEqual(errors, []);
- console.log("New Tab glass smoke passed: expansion, paste, shortcuts, wallpaper, widgets, narrow layout, exact-session continuation.");
+ console.log("New Tab smoke passed: Agent-pane preference, keyboard toggle, composer, shortcuts, wallpaper, widgets, narrow layout, exact-session continuation.");
 } catch (error) { const page = application ? await application.firstWindow() : null; await page?.screenshot({ animations: "disabled", path: join(evidence, "failure.png") }).catch(() => {}); throw error; } finally { await application?.close(); rmSync(root, { recursive: true, force: true }); }

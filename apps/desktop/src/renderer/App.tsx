@@ -95,6 +95,7 @@ import { RuntimeQuestionCard } from "./components/RuntimeQuestionCard";
 import { AgentSidebar } from "./components/browser/AgentSidebar";
 import { ActionReceiptList } from "./components/ActionReceiptList";
 import {
+	agentSidebarStartsOpen,
 	sidebarActiveDestination,
 	sidebarReviewTarget,
 } from "./components/browser/agent-sidebar";
@@ -10365,7 +10366,7 @@ export function App() {
 	const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
 	const [runtimeRefreshRevision, setRuntimeRefreshRevision] = useState(0);
 	const [agentSidebarOpen, setAgentSidebarOpen] = useState(
-		() => localStorage.getItem("kestrel:agent-sidebar") !== "collapsed",
+		() => agentSidebarStartsOpen(localStorage),
 	);
 	const [agentUniverseRailOpen, setAgentUniverseRailOpen] = useState(
 		() => localStorage.getItem("kestrel:agent-universe-rail") === "open",
