@@ -56,7 +56,18 @@ try {
 	});
 	await page.reload();
 	await page.locator("#runtime-prompt").waitFor();
-	await page.locator('summary[aria-label="Task settings"]').click();
+	const agentToggle = page.locator("#browser-agent-toggle");
+	assert.equal(await agentToggle.getAttribute("aria-expanded"), "false");
+	await agentToggle.click();
+	await page.waitForFunction(
+		() => document.querySelector("#browser-agent-toggle")?.getAttribute("aria-expanded") === "true",
+	);
+	await page.locator(".agent-conversation-host #runtime-prompt").waitFor({
+		state: "visible",
+	});
+	await page
+		.locator('.agent-conversation-host summary[aria-label="Task settings"]')
+		.click();
 	const taskSettings = page.locator(".task-settings[open]");
 	await taskSettings.locator(".runtime-project-picker select").waitFor();
 	await taskSettings.getByText(/Auto routes model, thinking level/).waitFor();
