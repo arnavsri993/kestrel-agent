@@ -104,7 +104,6 @@ jobs:
       - name: Verify native Store install, toggling and restart
         env:
           KESTREL_NATIVE_TEST_APP: ${{ github.workspace }}/.tmp/native-chromium-host/Kestrel.app
-          KESTREL_TEST_STORE_FORMATTER_ONLY: "1"
           KESTREL_NATIVE_LIVE_EXTENSION_EVIDENCE: ${{ github.workspace }}/.tmp/native-live-extension-evidence
           KESTREL_NATIVE_CWS_DIAGNOSTICS: "1"
         run: corepack pnpm test:native-live-extensions

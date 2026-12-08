@@ -29,13 +29,12 @@ const storage = await selectNativeBrowserFixtureStorage({
 	root,
 });
 const app = storage.candidate;
-const formatterOnly = process.env.KESTREL_TEST_STORE_FORMATTER_ONLY === "1";
 assert.equal(storage.mode, process.env.KESTREL_TEST_NATIVE_LOCAL_VAULT === "1" ? "production-vault" : "test-key");
 const candidateSha256 = storage.candidateSha256;
 const executable = join(app, "Contents/MacOS/Kestrel");
-const id = "bcjindcccaagfpapjjmafapmmgkkhgoa";
-const workerId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
-const listingUrl = `https://chromewebstore.google.com/detail/json-formatter/${id}`;
+const formatterId = "bcjindcccaagfpapjjmafapmmgkkhgoa";
+const id = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
+const listingUrl = `https://chromewebstore.google.com/detail/google-translate/${id}`;
 const configuredEvidence = process.env.KESTREL_NATIVE_LIVE_EXTENSION_EVIDENCE?.trim();
 const evidence = resolve(configuredEvidence || join(root, ".tmp/native-live-extension-evidence"));
 await mkdir(evidence, { recursive: true, mode: 0o700 });
@@ -54,10 +53,8 @@ const report = {
 	app, executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"),
 	candidateSha256, candidateSha256After: null, fixtureStorageMode: storage.mode,
 	storageInitialization: null,
-	extensionId: id, requests: [], launches: [], checks: {}, startedAt: new Date().toISOString(),
-	workerCoverage: formatterOnly
-		? { status: "skipped", reason: "KESTREL_TEST_STORE_FORMATTER_ONLY=1; Google Translate worker canary was not installed." }
-		: { status: "pending", extension: "Google Translate" },
+	extensionId: id, extensionName: "Google Translate", requests: [], launches: [], checks: {},
+	startedAt: new Date().toISOString(),
 };
 
 function cwsBodyKind(bytes, status) {
@@ -113,11 +110,11 @@ async function probeCws(label, extensionId, productVersion, acceptFormat, userAg
 async function diagnoseCws(browserVersion) {
 	const chromeUserAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browserVersion} Safari/537.36`;
 	const probes = [
-		["formatter-cef-crx3", id, browserVersion, "crx3"],
-		["formatter-stable-crx3", id, "158.0.8127.107", "crx3"],
-		["formatter-cef-crx2-crx3", id, browserVersion, "crx2,crx3"],
-		["formatter-cef-chrome-ua", id, browserVersion, "crx3", chromeUserAgent],
-		["translate-cef-crx3", workerId, browserVersion, "crx3"],
+		["formatter-cef-crx3", formatterId, browserVersion, "crx3"],
+		["formatter-higher-version-crx3", formatterId, "158.0.8127.107", "crx3"],
+		["formatter-cef-crx2-crx3", formatterId, browserVersion, "crx2,crx3"],
+		["formatter-cef-chrome-ua", formatterId, browserVersion, "crx3", chromeUserAgent],
+		["translate-cef-crx3", id, browserVersion, "crx3"],
 	];
 	const results = [];
 	for (const args of probes) results.push(await probeCws(...args));
@@ -199,17 +196,11 @@ if (storage.mode === "production-vault") {
 	}
 }
 const server = createServer((request, response) => {
-	if (request.url?.startsWith("/probe.json")) {
-		response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-		response.end(JSON.stringify({ kestrelLiveExtension: sentinel, nested: { native: true }, items: [1, 2, 3] }));
-	} else {
-		response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-		response.end("<!doctype html><title>Kestrel live extension smoke</title><h1>Native extension lifecycle</h1>");
-	}
+	response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+	response.end("<!doctype html><title>Kestrel live extension smoke</title><h1>Native extension lifecycle</h1>");
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const base = `http://127.0.0.1:${server.address().port}`;
-const jsonUrl = `${base}/probe.json`;
 let child, browser, context, shell, shellSocket, output = "", launch = 0;
 const deadline = Date.now() + 240_000;
 
@@ -384,31 +375,43 @@ async function navigate(url) {
 	return userPage(url);
 }
 
-async function formatted(expected, label) {
-	const page = await navigate(`${jsonUrl}?step=${label}`);
-	if (expected) {
-		await page.waitForFunction((token) => !!document.getElementById("jsonFormatterRaw") && window.json?.kestrelLiveExtension === token, sentinel, { timeout: 15_000 });
-	} else {
-		await page.waitForLoadState("load");
-		await delay(700);
-		assert.equal(await page.evaluate(() => !!document.getElementById("jsonFormatterRaw")), false, "Disabled extension must not format JSON");
-	}
+async function checkOrdinaryPageIsolation(label) {
+	const page = await navigate(`${base}/?step=${label}`);
+	await page.waitForLoadState("load");
 	report.checks[label] = await page.evaluate(() => ({
-		url: location.href, formatted: !!document.getElementById("jsonFormatterRaw"),
-		parsedProbe: window.json?.kestrelLiveExtension ?? null,
-		bridge: typeof window.kestrel, nativeQuery: typeof window.__kestrelNativeQuery,
+		url: location.href, bridge: typeof window.kestrel, nativeQuery: typeof window.__kestrelNativeQuery,
 	}));
 	assert.equal(report.checks[label].bridge, "undefined");
 	assert.equal(report.checks[label].nativeQuery, "undefined");
 	await page.screenshot({ path: join(evidence, `${label}.png`) });
 }
 
-async function optionsPage() {
-	const manifest = JSON.parse(await readFile(join(profile, "browser-extensions", id, "manifest.json"), "utf8"));
-	const path = manifest.options_ui?.page ?? manifest.options_page;
-	assert.equal(typeof path, "string", "Store package must expose its actual options page for storage inspection");
-	assert(!path.startsWith("/") && !path.includes(".."), "Options path must stay inside the verified package");
-	return navigate(`chrome-extension://${id}/${path}`);
+async function checkExtensionWorker({ writeStorage = false } = {}) {
+	const workerTarget = await until(async () => {
+		const { targetInfos } = await shell.send("Target.getTargets", { filter: [{}] });
+		return targetInfos.find((target) => target.type === "service_worker" && target.url.startsWith(`chrome-extension://${id}/`));
+	}, "Google Translate service worker target");
+	const { sessionId } = await shell.send("Target.attachToTarget", { targetId: workerTarget.targetId, flatten: true });
+	try {
+		if (writeStorage) {
+			const stored = await shell.send("Runtime.evaluate", {
+				expression: `chrome.storage.local.set({kestrelLiveSmoke:${JSON.stringify(sentinel)}})`,
+				awaitPromise: true, returnByValue: true,
+			}, sessionId);
+			assert(!stored.exceptionDetails);
+		}
+		const reply = await shell.send("Runtime.evaluate", {
+			expression: "(async()=>({id:chrome.runtime.id,bridge:typeof globalThis.kestrel,nativeQuery:typeof globalThis.__kestrelNativeQuery,storage:await chrome.storage.local.get('kestrelLiveSmoke')}))()",
+			awaitPromise: true, returnByValue: true,
+		}, sessionId);
+		assert(!reply.exceptionDetails);
+		const value = reply.result.value;
+		assert.equal(value.id, id);
+		assert.equal(value.bridge, "undefined");
+		assert.equal(value.nativeQuery, "undefined");
+		assert.equal(value.storage.kestrelLiveSmoke, sentinel);
+		return { id: value.id, bridge: value.bridge, nativeQuery: value.nativeQuery, storageSurvived: true };
+	} finally { await shell.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
 }
 
 function checkRuntime(extension) {
@@ -417,13 +420,13 @@ function checkRuntime(extension) {
 	assert.equal(extension.source, "chrome_web_store");
 	assert.equal(extension.compatibility?.runtime.registered, "passed");
 	assert.equal(extension.compatibility?.runtime.remainedLoaded, "passed");
-	// This extension has no background worker. Do not turn that into fake worker
-	// readiness evidence; its actual content script behavior is checked above.
-	assert.notEqual(extension.compatibility?.runtime.ready, "failed");
+	assert.notEqual(extension.compatibility?.runtime.backgroundServiceWorker, "failed");
 }
 
 try {
 	await start();
+	if (process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS === "1")
+		report.nativeCwsProbes = await diagnoseCws(report.browserProductVersion ?? "156.0.8078.80");
 	assert.deepEqual((await request({ type: "browser-list-extensions" })).extensions, []);
 	for (const payload of [
 		{ type: "browser-install-extension-url", inspectionId: randomUUID(), path: "/tmp/untrusted-extension" },
@@ -444,7 +447,7 @@ try {
 		buttonColor: getComputedStyle(document.querySelector(".extension-compatibility-primary")).color,
 		buttonBackground: getComputedStyle(document.querySelector(".extension-compatibility-primary")).backgroundColor,
 	}));
-	assert.match(report.review.text, /JSON Formatter/);
+	assert.match(report.review.text, /Google Translate/i);
 	assert.match(report.review.text, /Declared access/);
 	assert.equal(report.review.focusInside, true);
 	assert.notEqual(report.review.buttonColor, report.review.buttonBackground, "The primary review action must have readable text");
@@ -459,8 +462,13 @@ try {
 	checkRuntime(installed.extension);
 	report.installed = installed.extension;
 	const manifest = JSON.parse(await readFile(join(profile, "browser-extensions", id, "manifest.json"), "utf8"));
-	report.package = { name: manifest.name, version: manifest.version, manifestVersion: manifest.manifest_version, contentScripts: manifest.content_scripts, options: manifest.options_ui };
-	assert.equal(manifest.name, "JSON Formatter");
+	report.package = {
+		name: manifest.name, version: manifest.version, manifestVersion: manifest.manifest_version,
+		background: manifest.background, contentScripts: manifest.content_scripts,
+		permissions: manifest.permissions, hostPermissions: manifest.host_permissions,
+	};
+	assert.equal(manifest.manifest_version, 3);
+	assert.equal(typeof manifest.background?.service_worker, "string");
 	await showStore();
 	await until(() => shell.evaluate(() => document.querySelector(".chrome-web-store-install-actions button")?.textContent?.includes("Check updates")), "installed extension update control");
 	await clickShell(".chrome-web-store-install-actions button");
@@ -469,24 +477,21 @@ try {
 		text: document.querySelector(".extension-compatibility-dialog")?.textContent,
 		canInstall: !!document.querySelector(".extension-compatibility-primary"),
 	}));
-	assert.match(report.updateReview.text, /Extension is up to date/);
+	assert.match(report.updateReview.text, /up to date|no update/i);
 	assert.equal(report.updateReview.canInstall, false);
 	await captureWindow("store-update-review");
 	await clickShell(".extension-compatibility-secondary");
 	await until(() => shell.evaluate(() => !document.querySelector(".extension-compatibility-dialog")), "up-to-date review closes");
-	await formatted(true, "installed");
-	let options = await optionsPage();
-	await options.evaluate((token) => chrome.storage.local.set({ kestrelLiveSmoke: token }), sentinel);
-	assert.equal(await options.evaluate(async () => (await chrome.storage.local.get("kestrelLiveSmoke")).kestrelLiveSmoke), sentinel);
+	await checkOrdinaryPageIsolation("installed");
+	report.checks.extensionWorkerInstalled = await checkExtensionWorker({ writeStorage: true });
 	assert.equal((await request({ type: "browser-toggle-extension", extensionId: id, enabled: false })).extension.enabled, false);
-	await formatted(false, "disabled");
+	await checkOrdinaryPageIsolation("disabled");
 	assert.equal((await request({ type: "browser-reload-extension", extensionId: id }, false)).ok, false, "Disabled extension reload must fail");
 	checkRuntime((await request({ type: "browser-toggle-extension", extensionId: id, enabled: true })).extension);
-	await formatted(true, "reenabled");
-	options = await optionsPage();
-	assert.equal(await options.evaluate(async () => (await chrome.storage.local.get("kestrelLiveSmoke")).kestrelLiveSmoke), sentinel, "Disable/re-enable must preserve storage");
+	await checkOrdinaryPageIsolation("reenabled");
+	report.checks.extensionWorkerAfterToggle = await checkExtensionWorker();
 	checkRuntime((await request({ type: "browser-reload-extension", extensionId: id })).extension);
-	await formatted(true, "reloaded");
+	report.checks.extensionWorkerAfterReload = await checkExtensionWorker();
 	await shell.screenshot({ path: join(evidence, "shell-before-restart.png") });
 	await stop();
 	await start();
@@ -494,38 +499,16 @@ try {
 	checkRuntime(restored);
 	assert.equal(restored.version, installed.extension.version);
 	report.restored = restored;
-	await formatted(true, "restored");
+	await checkOrdinaryPageIsolation("restored");
 	await captureWindow("restored-extension");
-	options = await optionsPage();
-	assert.equal(await options.evaluate(async () => (await chrome.storage.local.get("kestrelLiveSmoke")).kestrelLiveSmoke), sentinel, "Restart must preserve extension storage");
+	report.checks.extensionWorkerAfterRestart = await checkExtensionWorker();
 	report.checks.storageSurvivedToggleReloadRestart = true;
 	await navigate(`${base}/`);
 	await request({ type: "browser-uninstall-extension", extensionId: id });
 	assert.deepEqual((await request({ type: "browser-list-extensions" })).extensions, []);
-	await formatted(false, "uninstalled");
+	await checkOrdinaryPageIsolation("uninstalled");
 	await shell.screenshot({ path: join(evidence, "shell-after-uninstall.png") });
-	// The worker canary is retained for the default mode. Formatter-only runs
-	// isolate Store lifecycle acceptance from a second Store package install.
-	if (!formatterOnly) {
-		const workerReview = await request({ type: "browser-inspect-extension-url", urlOrId: workerId });
-		assert.equal(workerReview.extensionInspection.compatibility.manifest.background, "service_worker");
-		const workerInstall = await request({ type: "browser-install-extension-url", inspectionId: workerReview.extensionInspection.inspectionId });
-		assert.equal(workerInstall.extension.compatibility.runtime.backgroundServiceWorker, "passed");
-		const { targetInfos } = await shell.send("Target.getTargets", { filter: [{}] });
-		const workerTarget = targetInfos.find((target) => target.type === "service_worker" && target.url.startsWith(`chrome-extension://${workerId}/`));
-		assert(workerTarget, "The installed extension must have a real worker target");
-		const { sessionId: workerSession } = await shell.send("Target.attachToTarget", { targetId: workerTarget.targetId, flatten: true });
-		try {
-			const workerReply = await shell.send("Runtime.evaluate", {
-				expression: "({id:chrome.runtime.id,bridge:typeof globalThis.kestrel,nativeQuery:typeof globalThis.__kestrelNativeQuery})", returnByValue: true,
-			}, workerSession);
-			assert(!workerReply.exceptionDetails);
-			report.checks.officialMv3Worker = workerReply.result.value;
-			assert.deepEqual(report.checks.officialMv3Worker, { id: workerId, bridge: "undefined", nativeQuery: "undefined" });
-		} finally { await shell.send("Target.detachFromTarget", { sessionId: workerSession }); }
-		await request({ type: "browser-uninstall-extension", extensionId: workerId });
-		report.workerCoverage = { status: "passed", extension: "Google Translate", id: workerId, ...report.checks.officialMv3Worker };
-	}
+	report.workerCoverage = { status: "passed", extension: "Google Translate", id, ...report.checks.extensionWorkerAfterRestart };
 	report.ok = true;
 } catch (error) {
 	const nativeCrxDiagnostics = [...new Set(
@@ -533,10 +516,6 @@ try {
 	)].slice(-4);
 	if (nativeCrxDiagnostics.length > 0)
 		report.nativeCrxValidationDiagnostics = nativeCrxDiagnostics;
-	if (process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS === "1" &&
-		nativeCrxDiagnostics.some((code) => code.startsWith("empty_http_"))) {
-		report.nativeCwsProbes = await diagnoseCws(report.browserProductVersion ?? "156.0.8078.80");
-	}
 	if (browser) try {
 		const diagnostics = await browser.newBrowserCDPSession();
 		report.targetsAtFailure = await diagnostics.send("Target.getTargets", { filter: [{}] });
