@@ -184,6 +184,26 @@ jobs:
       - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/profile-reservation/Cargo.toml
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/profile-reservation/Cargo.toml
 
+  rust-dependency-audit:
+    name: Rust dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: Install pinned cargo-audit
+        run: cargo install cargo-audit --locked --version 0.24.0
+      - name: Audit native Rust lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for lockfile in apps/native-chromium-host/rust/*/Cargo.lock; do
+            echo "Auditing $lockfile"
+            cargo audit --file "$lockfile"
+          done
+
   desktop:
     name: Desktop and packaged arm64 smoke
     runs-on: macos-15
