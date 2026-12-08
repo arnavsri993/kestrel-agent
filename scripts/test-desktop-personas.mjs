@@ -333,17 +333,17 @@ async function runReturningPersona() {
 		["Models", "Routing and providers"],
 		["Memory", "Memory and learning"],
 		["Plugins", "Plugins and publishers"],
-		["Privacy", "Permissions and sandbox"],
-		["Advanced", "Diagnostics and organization"],
+		["Privacy & credentials", "Privacy and credentials"],
+		["Diagnostics", "Diagnostics and organization"],
 	]) {
 		const value = {
-			General: "general",
-			Connections: "connections",
-			Models: "models",
-			Memory: "intelligence",
-			Plugins: "extensions",
-			Privacy: "privacy",
-			Advanced: "advanced",
+			General: "agent-general",
+			Connections: "agent-connections",
+			Models: "agent-models",
+			Memory: "agent-memory",
+			Plugins: "agent-tools",
+			"Privacy & credentials": "agent-privacy",
+			Diagnostics: "agent-diagnostics",
 		}[label];
 		assert(value);
 		await selectSettingsSection(page, value, label);
