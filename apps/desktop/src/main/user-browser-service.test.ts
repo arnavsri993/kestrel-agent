@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => {
@@ -4181,14 +4180,21 @@ it("serializes closeTab behind an in-flight agent act", async () => {
   });
 
   it("decodes Windows .ico favicons for frequent-tab backfill", async () => {
-    const bytes = execSync(
-      "curl -sL 'https://www.google.com/favicon.ico'",
-      { stdio: ["ignore", "pipe", "ignore"] },
-    );
+    const bytes = Buffer.from([
+      0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+      0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00,
+      0x30, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+      0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+      0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0xff, 0x00, 0x80, 0x40, 0x20, 0xff,
+      0x00, 0x00, 0x00, 0x00,
+    ]);
     vi.mocked(nativeImage.createFromBuffer).mockImplementation((buffer) => ({
       isEmpty: () => buffer.byteLength === 0,
-      toDataURL: () => "data:image/png;base64,GOOGLE",
-      resize: () => ({ toDataURL: () => "data:image/png;base64,GOOGLE" }),
+      toDataURL: () => "data:image/png;base64,ICO",
+      resize: () => ({ toDataURL: () => "data:image/png;base64,ICO" }),
     }) as never);
     const { service } = createService();
     const partition = electron.state.partitions[0]!.instance as {
@@ -4199,13 +4205,13 @@ it("serializes closeTab behind an in-flight agent act", async () => {
       headers: { get: () => String(bytes.byteLength) },
       arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     });
-    await service["loadFirstOriginFavicon"]("https://www.google.com", [
-      "https://www.google.com/favicon.ico",
+    await service["loadFirstOriginFavicon"]("https://ico.example", [
+      "https://ico.example/favicon.ico",
     ]);
     expect(service.getState().originFavicons).toEqual([
       expect.objectContaining({
-        origin: "https://www.google.com",
-        faviconDataUrl: "data:image/png;base64,GOOGLE",
+        origin: "https://ico.example",
+        faviconDataUrl: "data:image/png;base64,ICO",
       }),
     ]);
   });
