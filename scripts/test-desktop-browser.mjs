@@ -1754,16 +1754,55 @@ try {
 		name: "Chrome Web Store installation",
 	});
 	await storeInstallBar.waitFor();
-	const extensionInventory = await page.evaluate(() =>
-		window.kestrel.request({ type: "browser-list-extensions" }),
-	);
+	// The BrowserWorkspace refreshes installed-extension state asynchronously.
+	// Wait until its rendered label agrees with the current host inventory before
+	// asserting the affordance; one independent inventory request can beat that
+	// React refresh and observe a stale button label.
+	let storeActionState;
+	for (let attempt = 0; attempt < 120; attempt++) {
+		storeActionState = await page.evaluate(async (extensionId) => {
+			const region = document.querySelector(
+				'[aria-label="Chrome Web Store installation"]',
+			);
+			const button = region?.querySelector("button");
+			const inventory = await window.kestrel.request({
+				type: "browser-list-extensions",
+			});
+			if (!inventory.ok || !Array.isArray(inventory.extensions)) {
+				return { inventoryReady: false };
+			}
+			const installedStoreExtension = inventory.extensions.find(
+				(extension) => extension.id === extensionId,
+			);
+			const expectedLabel = installedStoreExtension
+				? "Check updates"
+				: "Review & add";
+			const actualLabel = button?.textContent?.trim() ?? "";
+			return {
+				inventoryReady: true,
+				installedStoreExtension: installedStoreExtension ?? null,
+				expectedLabel,
+				actualLabel,
+				enabled: button instanceof HTMLButtonElement && !button.disabled,
+			};
+		}, storeExtensionId);
+		assert.ok(
+			storeActionState.inventoryReady,
+			"The browser extension inventory must load before checking its Store action.",
+		);
+		if (
+			storeActionState.enabled &&
+			storeActionState.actualLabel === storeActionState.expectedLabel
+		) break;
+		await page.waitForTimeout(250);
+	}
 	assert.ok(
-		extensionInventory.ok && Array.isArray(extensionInventory.extensions),
-		"The browser extension inventory must load before checking its Store action.",
+		storeActionState?.enabled &&
+			storeActionState.actualLabel === storeActionState.expectedLabel,
+		`Chrome Web Store action did not settle: expected ${storeActionState?.expectedLabel ?? "unknown"}, rendered ${storeActionState?.actualLabel ?? "no button"}.`,
 	);
-	const installedStoreExtension = extensionInventory.extensions.find(
-		(extension) => extension.id === storeExtensionId,
-	);
+	const installedStoreExtension =
+		storeActionState.installedStoreExtension ?? undefined;
 	if (verifyRealChromeWebStoreInstall) {
 		assert.equal(
 			installedStoreExtension,
@@ -1771,7 +1810,7 @@ try {
 			"The real Store install canary requires a fresh profile without JSON Formatter installed.",
 		);
 	}
-	const storeActionName = installedStoreExtension ? "Check updates" : "Review & add";
+	const storeActionName = storeActionState.expectedLabel;
 	const storeAction = storeInstallBar.getByRole("button", {
 		name: storeActionName,
 		exact: true,
