@@ -2296,12 +2296,35 @@
 }
 
 @media (max-width: 460px) {
+  .agent-universe-mapbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agent-universe-map-identity-stack {
+    width: 100%;
+  }
+
   .agent-universe-map-identity {
+    box-sizing: border-box;
+    width: 100%;
     max-width: 100%;
+    min-width: 0;
+  }
+
+  .agent-universe-map-identity > div:last-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .agent-universe-map-eyebrow {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .agent-universe-map-summary {
     max-width: 19ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .agent-universe-search {

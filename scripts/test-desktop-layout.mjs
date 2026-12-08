@@ -1612,23 +1612,35 @@ try {
 		.locator(".agent-universe-map-identity")
 		.evaluate((element) => {
 			const identity = element.getBoundingClientRect();
+			const mapbar = element.closest(".agent-universe-mapbar");
+			const mapbarBounds = mapbar?.getBoundingClientRect();
+			const mapbarPaddingRight = mapbar
+				? Number.parseFloat(getComputedStyle(mapbar).paddingRight)
+				: 0;
+			const heading = element.querySelector(".agent-universe-map-eyebrow");
 			const workspace = element
 				.closest(".agent-universe-workspace")
 				?.getBoundingClientRect();
-			return workspace
+			return workspace && mapbarBounds && heading
 				? {
 						identityLeft: identity.left,
 						identityRight: identity.right,
 						workspaceLeft: workspace.left,
 						workspaceRight: workspace.right,
+						contentRight: mapbarBounds.right - mapbarPaddingRight,
+						headingWidth: heading.clientWidth,
+						headingScrollWidth: heading.scrollWidth,
 					}
 				: null;
 		});
 	assert.ok(
 		compactAgentIdentity &&
 			compactAgentIdentity.identityLeft >= compactAgentIdentity.workspaceLeft - 1 &&
-			compactAgentIdentity.identityRight <= compactAgentIdentity.workspaceRight + 1,
-		"The compact Agent header must stay within the browser workspace at 200% zoom.",
+			compactAgentIdentity.identityRight <= compactAgentIdentity.contentRight + 1 &&
+			compactAgentIdentity.identityRight <= compactAgentIdentity.workspaceRight + 1 &&
+			compactAgentIdentity.headingWidth > 0 &&
+			compactAgentIdentity.headingScrollWidth <= compactAgentIdentity.headingWidth + 1,
+		"The compact Agent header and title must fit within the padded browser workspace at 200% zoom.",
 	);
 	const compact200ScreenshotPath = join(
 		evidenceDirectory,
@@ -1679,6 +1691,33 @@ try {
 	);
 	await openKestrelDestination(page, "Browser");
 	await page.locator(".new-tab-page").waitFor();
+	const lightThemeHome = await page.evaluate(() => ({
+		backdrop: getComputedStyle(
+			document.querySelector(".kestrel-home-backdrop"),
+		).backgroundColor,
+		title: getComputedStyle(
+			document.querySelector(".kestrel-home-hero h1"),
+		).color,
+		placeholder: getComputedStyle(
+			document.querySelector("#new-tab-chat-input"),
+			"::placeholder",
+		).color,
+	}));
+	assert.equal(
+		lightThemeHome.backdrop,
+		"rgb(243, 244, 246)",
+		"The default Home wallpaper must follow the selected light theme.",
+	);
+	assert.equal(
+		lightThemeHome.title,
+		"rgb(23, 25, 28)",
+		"The Home title must use the light theme's readable ink color.",
+	);
+	assert.equal(
+		lightThemeHome.placeholder,
+		"rgb(95, 102, 112)",
+		"The Home prompt must keep readable placeholder contrast in light mode.",
+	);
 	const lightThemeScreenshotPath = join(
 		evidenceDirectory,
 		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-light-theme-new-tab.png`,
