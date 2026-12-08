@@ -44,8 +44,9 @@ sqliteProbe.close();
 const profile = await realpath(await mkdtemp(join(tmpdir(), "kestrel-native-computer-canary-")));
 await chmod(profile, 0o700);
 await markDisposableNativeTestProfile(profile);
-await mkdir(join(profile, "Default"), { mode: 0o700 });
-await writeFile(join(profile, "Default", "Preferences"), JSON.stringify({}), { mode: 0o600 });
+// Let the native host provision the local vault before Chromium creates its
+// Default profile files. Pre-seeding Preferences would make this marked test
+// profile look like existing browser data and correctly fail closed.
 const profileInfo = await lstat(profile);
 assert(profileInfo.isDirectory() && !profileInfo.isSymbolicLink() && profileInfo.uid === process.getuid() && (profileInfo.mode & 0o077) === 0);
 
