@@ -578,6 +578,7 @@ describe("Chrome Web Store browser version", () => {
 		vi.stubGlobal("fetch", fetchMock);
 		await new BrowserExtensionManager(directory, { chromiumVersion: "152.0.6.0" }).inspectChromeWebStore(id);
 		expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("prodversion=152.0.6.0&"), expect.anything());
+		expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`x=id%3D${id}%26installsource%3Dondemand%26uc`), expect.anything());
 	});
 
 	it.each(["152", "152.0.6", "01.0.0.0", "1.0.0.65536", "152.0.6.0&x=other", "0.0.0.0"])("rejects invalid browser version %s", version => {

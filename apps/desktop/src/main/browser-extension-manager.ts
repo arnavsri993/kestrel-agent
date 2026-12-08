@@ -1179,7 +1179,7 @@ export class BrowserExtensionManager {
 		id: string,
 		inspectionId: string,
 	): Promise<PendingInspection> {
-		const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${this.chromiumVersion}&acceptformat=crx3&x=id%3D${id}%26uc`;
+		const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${this.chromiumVersion}&acceptformat=crx3&x=id%3D${id}%26installsource%3Dondemand%26uc`;
 		const downloadController = new AbortController();
 		const downloadTimeout = setTimeout(
 			() =>
