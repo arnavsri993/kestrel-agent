@@ -105,9 +105,8 @@ let storageInitialization;
 		"--kestrel-cache-path", profile,
 		"--kestrel-user-extensions",
 		...(normalTabModel ? ["--kestrel-chrome-tab-model"] : ["--kestrel-chrome-extension-view"]),
-		"--kestrel-ephemeral-core", "--kestrel-renderer", "--kestrel-durable-profile",
+		"--kestrel-ephemeral-core", "--kestrel-renderer", "--kestrel-durable-profile", "--enable-automation",
 		...storageArgs,
-		...(storage.mode === "production-vault" ? ["--enable-automation"] : []),
 		"--remote-debugging-port=0",
 	];
 	assertNativeBrowserFixtureStopped(storage);
