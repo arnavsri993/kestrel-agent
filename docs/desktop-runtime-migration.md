@@ -157,6 +157,13 @@ macOS Keychain / Chromium Keychain is opt-in via `--kestrel-real-keychain` /
 `Kestrel Native Safe Storage` so Electron items are never silently opened.
 Remote pages receive no Kestrel bridge.
 
+In the explicit stock-CEF test-key mode, Chromium keeps mock storage but the
+marked, empty temporary profile still provisions Kestrel's separate local
+browser-vault key. This lets native password and personal-info UI smokes exercise
+the encrypted Kestrel store. Creation remains bounded by the disposable-profile
+marker and `NativeLocalVault` freshness checks; release builds reject this mode.
+It is fixture coverage, not production-vault acceptance.
+
 `build:native-chromium-host` produces an ad-hoc-signed development bundle with
 a separate development identity. It does not call `install:mac:dev`, replace
 `/Applications/Kestrel.app`, or change the canonical desktop app. A canonical

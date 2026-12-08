@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 #ifndef KESTREL_NATIVE_RELEASE_BUILD
 #error "Select an explicit native build policy."
@@ -66,13 +67,32 @@ bool DisposableProfile(const std::string& profile) {
   return valid;
 #endif
 }
+
+void ClearKey(std::vector<unsigned char>* key) {
+  if (!key || key->empty()) return;
+  volatile unsigned char* data = key->data();
+  for (size_t n = key->size(); n; --n) *data++ = 0;
+  key->clear();
 }
 
-bool ConfigureNativeBrowserLocalVault(const std::string& profile,
-                                     bool disposable_test, std::string* error) {
+bool ConfigureNativeBrowserLocalVaultImpl(
+    const std::string& profile, bool disposable_test, std::string* error,
+    std::shared_ptr<NativeLocalVaultCrypto> test_crypto) {
   LoadedVaultApi api;
   if (disposable_test) {
-    if (api.library && !api.version && !api.configure && DisposableProfile(profile)) return true;
+    if (api.library && !api.version && !api.configure &&
+        DisposableProfile(profile)) {
+      // Stock CEF uses mock Chromium storage in this explicitly disposable
+      // mode, but Kestrel's password and form-info store still needs its own
+      // protected profile key. Provision it only after validating the private
+      // temp-profile marker; existing or damaged profiles fail closed.
+      NativeLocalVault vault(std::move(test_crypto));
+      std::vector<unsigned char> key;
+      const bool ready = vault.GetKey(
+          profile, "browser-autofill-vault/v1", true, &key, error);
+      ClearKey(&key);
+      return ready;
+    }
     if (api.version || api.configure) {
       if (error) *error = "This vault-enabled engine requires a fresh production-vault profile. Mock storage is unsupported.";
       return false;
@@ -89,8 +109,23 @@ bool ConfigureNativeBrowserLocalVault(const std::string& profile,
   NativeLocalVault vault; std::vector<unsigned char> key;
   if (!vault.GetKey(profile, "chromium-oscrypt/v1", true, &key, error)) return false;
   const bool configured = key.size() == 32 && api.configure(key.data(), key.size()) == 1;
-  volatile unsigned char* data = key.data();
-  for (size_t n = key.size(); n; --n) *data++ = 0;
+  ClearKey(&key);
   if (!configured && error) *error = "Chromium rejected local-vault initialization; existing data was preserved.";
   return configured;
 }
+}
+
+bool ConfigureNativeBrowserLocalVault(const std::string& profile,
+                                     bool disposable_test, std::string* error) {
+  return ConfigureNativeBrowserLocalVaultImpl(profile, disposable_test,
+                                                error, nullptr);
+}
+
+#if defined(KESTREL_NATIVE_BROWSER_LOCAL_VAULT_TESTING)
+bool ConfigureNativeBrowserLocalVaultForTesting(
+    const std::string& profile, bool disposable_test,
+    std::shared_ptr<NativeLocalVaultCrypto> crypto, std::string* error) {
+  return ConfigureNativeBrowserLocalVaultImpl(profile, disposable_test,
+                                                error, std::move(crypto));
+}
+#endif

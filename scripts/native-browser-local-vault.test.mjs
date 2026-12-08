@@ -17,7 +17,7 @@ describe.skipIf(process.platform !== "darwin")("native browser local vault frame
   const binaries = {};
   for (const mode of ["dev", "release"]) {
    const binary = join(temporary, `fixture-${mode}`); binaries[mode] = binary;
-   execFileSync("/usr/bin/xcrun", ["clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-mmacosx-version-min=13.0", `-DKESTREL_NATIVE_RELEASE_BUILD=${mode === "release" ? 1 : 0}`,
+    execFileSync("/usr/bin/xcrun", ["clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-mmacosx-version-min=13.0", `-DKESTREL_NATIVE_RELEASE_BUILD=${mode === "release" ? 1 : 0}`, "-DKESTREL_NATIVE_BROWSER_LOCAL_VAULT_TESTING=1",
     join(src, "kestrel_browser_local_vault.mm"), join(src, "kestrel_local_vault.mm"), join(src, "kestrel_local_vault_crypto_process.mm"),
     join(root, "apps/native-chromium-host/tests/native_browser_local_vault_fixture.mm"), object,
     ...nativeLocalVaultLinkFlags(), "-framework", "Foundation", "-framework", "Security", "-o", binary], { timeout: 60000, stdio: "pipe" });
@@ -44,12 +44,19 @@ describe.skipIf(process.platform !== "darwin")("native browser local vault frame
   if (marker) { const file = join(path, ".kestrel-native-test-profile-v1"); writeFileSync(file, "native-test-profile-v1\n", { mode: markerMode }); chmodSync(file, markerMode); }
   return realpathSync(path);
  }
- function invoke(app, path, mode, success = false) {
+ function invoke(app, path, mode, success = false, createsVault = false) {
   const before = readdirSync(path).sort();
   const result = spawnSync(apps[app], [path, mode, success ? "ok" : "fail"], { encoding: "utf8", timeout: 15000 });
   expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0); expect(result.stderr).toBe("");
-  expect(readdirSync(path).sort()).toEqual(before);
-  expect(readdirSync(path)).not.toContain(".kestrel-local-vault-v1");
+  const after = readdirSync(path).sort();
+  if (createsVault) {
+   expect(after).toEqual([...before, ".kestrel-local-vault-v1"].sort());
+   const vault = statSync(join(path, ".kestrel-local-vault-v1"));
+   expect(vault.isFile()).toBe(true); expect(vault.nlink).toBe(1); expect(vault.mode & 0o777).toBe(0o600);
+  } else {
+   expect(after).toEqual(before);
+   expect(after).not.toContain(".kestrel-local-vault-v1");
+  }
   return result.stdout.trim();
  }
  it("rejects missing and incompatible framework APIs without changing an existing profile", () => {
@@ -68,9 +75,11 @@ describe.skipIf(process.platform !== "darwin")("native browser local vault frame
  it("allows stock mock mode only for a marked private development profile", () => {
   const valid = profile("stock-valid", { marker: true });
   expect(statSync(join(valid, ".kestrel-native-test-profile-v1")).mode & 0o777).toBe(0o600);
-  expect(invoke("dev-stock", valid, "mock", true)).toBe("ok");
+  expect(invoke("dev-stock", valid, "mock", true, true)).toBe("ok");
   expect(invoke("dev-stock", profile("stock-unmarked"), "mock")).toContain("restricted to marked disposable");
   expect(invoke("dev-stock", profile("stock-insecure", { marker: true, markerMode: 0o644 }), "mock")).toContain("restricted to marked disposable");
+  const existing = profile("stock-existing", { marker: true, existing: true });
+  expect(invoke("dev-stock", existing, "mock")).toContain("existing profile has no local vault");
   const shared = profile("stock-shared-profile", { marker: true });
   chmodSync(shared, 0o755);
   expect(invoke("dev-stock", shared, "mock")).toContain("restricted to marked disposable");
