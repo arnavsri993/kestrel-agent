@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, {
 const content = "Native Kestrel workspace fixture. This disposable folder contains no user data.\n";
 const generic = "Kestrel settings could not be applied. Finish or cancel active tasks and check the native profile before retrying.";
 it("uses the host-created private Core directory and refuses to overwrite workspace grants", async () => {
-  const profile = await mkdtemp(join(tmpdir(), "native-workspace-fixture-")); roots.push(profile);
+  const profile = await realpath(await mkdtemp(join(tmpdir(), "native-workspace-fixture-"))); roots.push(profile);
   const core = join(profile, "native-core"); await mkdir(core, { mode: 0o700 });
   const grantsPath = join(core, "workspace-grants.json");
   await prepareNativeWorkspaceFixture(profile);
