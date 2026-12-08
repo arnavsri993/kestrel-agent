@@ -5485,3 +5485,19 @@ or security bypasses. The fresh protected destination starts normally, but this
 does not prove protected-profile continuity. The current app/profile in manual
 use is left running and preserved. Canonical `/Applications/Kestrel.app` remains
 the existing Electron app.
+
+## CEF/Chromium freshness review — 2026-12-08
+
+The native runtime pin in `scripts/prepare-native-chromium-runtime.mjs` is CEF
+`156.0.15+gcf671c0+chromium-156.0.8078.80`. The
+[Chrome for Testing stable snapshot](https://github.com/GoogleChromeLabs/chrome-for-testing/blob/main/data/last-known-good-versions.json)
+published on 2026-12-08 reports Chrome `158.0.8127.107`, and the
+[CEF compatibility file](https://github.com/chromiumembedded/cef/blob/master/CHROMIUM_BUILD_COMPATIBILITY.txt)
+points its current source build at Chromium `158.0.8127.0`. The candidate is two
+Chromium milestones behind those references.
+
+This review records version drift; it does not map individual Chromium security
+advisories to the pinned CEF patch set. Before release, either advance the CEF
+runtime and rerun the native packaged checks, or attach a reviewed advisory map
+that records each applicable fix or backport. No CVE severity or exploitability
+claim is made here. The installed canonical app and its profile were not used.
