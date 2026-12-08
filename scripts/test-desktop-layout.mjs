@@ -1618,18 +1618,23 @@ try {
 				? Number.parseFloat(getComputedStyle(mapbar).paddingRight)
 				: 0;
 			const heading = element.querySelector(".agent-universe-map-eyebrow");
+			const backButton = element.querySelector(".surface-back-button");
+			const backButtonLabel = backButton?.querySelector("span");
 			const workspace = element
 				.closest(".agent-universe-workspace")
 				?.getBoundingClientRect();
-			return workspace && mapbarBounds && heading
+			return workspace && mapbarBounds && heading && backButton && backButtonLabel
 				? {
 						identityLeft: identity.left,
 						identityRight: identity.right,
 						workspaceLeft: workspace.left,
 						workspaceRight: workspace.right,
 						contentRight: mapbarBounds.right - mapbarPaddingRight,
+						viewportWidth: document.documentElement.clientWidth,
 						headingWidth: heading.clientWidth,
 						headingScrollWidth: heading.scrollWidth,
+						backButtonLabelWidth: backButtonLabel.getBoundingClientRect().width,
+						backButtonAccessibleName: backButton.getAttribute("aria-label"),
 					}
 				: null;
 		});
@@ -1638,8 +1643,11 @@ try {
 			compactAgentIdentity.identityLeft >= compactAgentIdentity.workspaceLeft - 1 &&
 			compactAgentIdentity.identityRight <= compactAgentIdentity.contentRight + 1 &&
 			compactAgentIdentity.identityRight <= compactAgentIdentity.workspaceRight + 1 &&
+			compactAgentIdentity.identityRight <= compactAgentIdentity.viewportWidth + 1 &&
 			compactAgentIdentity.headingWidth > 0 &&
-			compactAgentIdentity.headingScrollWidth <= compactAgentIdentity.headingWidth + 1,
+			compactAgentIdentity.headingScrollWidth <= compactAgentIdentity.headingWidth + 1 &&
+			compactAgentIdentity.backButtonLabelWidth === 0 &&
+			compactAgentIdentity.backButtonAccessibleName === "Back to Browser",
 		"The compact Agent header and title must fit within the padded browser workspace at 200% zoom.",
 	);
 	const compact200ScreenshotPath = join(

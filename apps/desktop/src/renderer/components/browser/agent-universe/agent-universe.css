@@ -2316,6 +2316,10 @@
     min-width: 0;
   }
 
+  .agent-universe-map-identity .surface-back-button span {
+    display: none;
+  }
+
   .agent-universe-map-eyebrow {
     overflow-wrap: anywhere;
     white-space: normal;
