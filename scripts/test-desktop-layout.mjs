@@ -1550,10 +1550,15 @@ try {
 		page,
 		expectedAgentPanelWidth(await page.evaluate(() => innerWidth)),
 	);
+	const wideScreenshotPath = join(
+		evidenceDirectory,
+		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-wide-agent-pane.png`,
+	);
 	for (const width of [920, 979, 980, 981, 1119, 1120, 1121, 1280, 1440]) {
 		await setDesktopWindowWidth(application, page, width);
 		await waitForOpenAgentLayout(page);
 		await assertTaskSettingsAtCurrentWidth(page);
+		if (width === 1440) await page.screenshot({ path: wideScreenshotPath });
 	}
 	await clickAfterHitTest(
 		page,
@@ -1597,6 +1602,11 @@ try {
 		return viewport && Math.abs(viewport.getBoundingClientRect().right - innerWidth) <= 1;
 	});
 	assertZoomReflow(await readLayout(page), await readZoomReflow(page), 56);
+	const compact200ScreenshotPath = join(
+		evidenceDirectory,
+		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-compact-200-percent.png`,
+	);
+	await page.screenshot({ path: compact200ScreenshotPath });
 	await setDesktopZoom(application, page, 1, baselineViewportWidth);
 	await waitForCollapsedLayout(page);
 	await page.waitForFunction(() => {
@@ -1604,11 +1614,16 @@ try {
 		return viewport && Math.abs(viewport.getBoundingClientRect().right - innerWidth) <= 1;
 	});
 	assertInTabAgentLayout(await readLayout(page));
+	const compact100ScreenshotPath = join(
+		evidenceDirectory,
+		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-compact-100-percent.png`,
+	);
+	await page.screenshot({ path: compact100ScreenshotPath });
 
 	assert.deepEqual(pageErrors, []);
 	assert.deepEqual(await readUnhandledRejections(page), []);
 	process.stdout.write(
-		"Desktop layout smoke passed: startup guard, graphite theme, traffic-control motion, preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\n",
+		`Desktop layout smoke passed: startup guard, graphite theme, traffic-control motion, preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\nDesktop layout screenshots: ${wideScreenshotPath}, ${compact200ScreenshotPath}, ${compact100ScreenshotPath}\n`,
 	);
 } catch (error) {
 	const evidence = await captureFailureEvidence(error);
