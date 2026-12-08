@@ -80,11 +80,12 @@ export const ALLOWED_PATHS = Object.freeze(
 );
 
 // Do not inherit npm/pnpm configuration, registry overrides, ignore lists or
-// NODE_OPTIONS from the caller. The lockfile-only workspace has no config.
+// NODE_OPTIONS from the caller. Keep transport proxies and CA overrides so the
+// isolated lockfile audit can use the caller's configured network path.
 export function auditEnvironment(environment, temporary, corepackHome) {
   if (!environment.PATH || !temporary || !corepackHome)
     throw new Error("Cannot isolate audit environment.");
-  return {
+  const isolated = {
     PATH: environment.PATH,
     HOME: temporary,
     XDG_CONFIG_HOME: temporary,
@@ -93,6 +94,22 @@ export function auditEnvironment(environment, temporary, corepackHome) {
     COREPACK_HOME: corepackHome,
     COREPACK_ENABLE_NETWORK: "0",
   };
+  for (const name of [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+  ]) {
+    if (typeof environment[name] === "string") isolated[name] = environment[name];
+  }
+  return isolated;
 }
 function fail(message) {
   throw new Error(message);

@@ -224,6 +224,11 @@ describe("dependency audit policy", () => {
         PNPM_AUDIT_CONFIG: "ignore",
         NODE_OPTIONS: "--require evil",
         HOME: "/untrusted",
+        HTTP_PROXY: "http://proxy.invalid:8099",
+        https_proxy: "http://proxy.invalid:8099",
+        NO_PROXY: "localhost,127.0.0.1",
+        NODE_EXTRA_CA_CERTS: "/trusted/ca.pem",
+        npm_config_registry: "https://untrusted-registry.invalid",
       },
       "/private/temporary",
       "/trusted/corepack",
@@ -236,6 +241,10 @@ describe("dependency audit policy", () => {
       NPM_CONFIG_GLOBALCONFIG: "/dev/null",
       COREPACK_HOME: "/trusted/corepack",
       COREPACK_ENABLE_NETWORK: "0",
+      HTTP_PROXY: "http://proxy.invalid:8099",
+      https_proxy: "http://proxy.invalid:8099",
+      NO_PROXY: "localhost,127.0.0.1",
+      NODE_EXTRA_CA_CERTS: "/trusted/ca.pem",
     });
     expect(() => auditEnvironment({}, "/private/temporary", "/trusted/corepack")).toThrow();
   });
