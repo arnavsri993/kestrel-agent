@@ -57,6 +57,26 @@ export async function nativeIsolatedDownloadsCanary({ coreTool, origin, fixtures
 		const target = snapshot.interactive.find(item => item.name === name); assert(target, JSON.stringify(snapshot));
 		const result = await coreTool("browser.act", { browserSessionId, action: { type: "click", target: target.ref } });
 		assert(result.status === "verified" || result.status === "failed" && /(?:download|navigated) during input|document changed/.test(result.error ?? ""), JSON.stringify(result));
+		return { status: result.status, error: result.error, pageUrl: snapshot.url, target: { name: target.name, role: target.role, ref: target.ref } };
+	}
+	async function captureSlowClickFailure(browserSessionId, clickResult) {
+		const diagnostics = { click: clickResult, transfers: fixtures.transfers };
+		try {
+			const downloads = await call("browser.downloads", { browserSessionId });
+			diagnostics.downloads = downloads.downloads;
+		} catch (error) {
+			diagnostics.downloadsError = error.message;
+		}
+		try {
+			const snapshot = await call("browser.snapshot", { browserSessionId });
+			diagnostics.snapshot = {
+				url: snapshot.url,
+				matchingTargets: snapshot.interactive.filter(item => item.name === "Slow fixture"),
+			};
+		} catch (error) {
+			diagnostics.snapshotError = error.message;
+		}
+		return diagnostics;
 	}
 	try {
 		const browserSessionId = await open();
@@ -81,8 +101,9 @@ export async function nativeIsolatedDownloadsCanary({ coreTool, origin, fixtures
 		assert.equal(fixtures.transfers.find(item => item.kind === "oversized")?.sent, 4096);
 		const slow = await open();
 		for (let index = 0; index < 4; ++index) {
-			await click(slow, "Slow fixture");
-			await wait(() => fixtures.transfers.filter(item => item.kind === "slow").length === index + 1, "Each intended accepted click must produce exactly one real transfer.");
+			const clickResult = await click(slow, "Slow fixture");
+			await wait(() => fixtures.transfers.filter(item => item.kind === "slow").length === index + 1, "Each intended accepted click must produce exactly one real transfer.")
+				.catch(async error => { throw new Error(`${error.message} ${JSON.stringify(await captureSlowClickFailure(slow, clickResult))}`); });
 			await wait(async () => (await call("browser.downloads", { browserSessionId: slow })).downloads.filter(item => item.status === "progressing" && item.bytes > 0).length === index + 1, "Wait for each accepted transfer before the next independent click.");
 		}
 		let activeState;
