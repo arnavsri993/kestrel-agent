@@ -204,24 +204,28 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		assert(!beforeApproval.browserState.tabs.some(tab => tab.url === pendingExecution.input.input), "The pending action opened a tab before approval.");
 		await home.screenshot({ path: join(evidence, "native-approved-action-waiting-approval.png") });
 		await allowOnce.click();
-		let approvedRun, approvedExecution, approvedReceipt, approvedTab, approvedBrowserState;
+		let approvedRun, pendingApprovalExecution, approvedExecution, pendingApprovalReceipt, approvedReceipt, approvedTab, approvedBrowserState;
 		for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
 			const runs = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-runs", sessionId }), pendingRun.sessionId);
 			const executions = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-executions", sessionId }), pendingRun.sessionId);
 			const receipts = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-action-receipts", sessionId }), pendingRun.sessionId);
 			const browserState = await home.evaluate(() => window.kestrel.request({ type: "browser-get-state" }));
 			approvedRun = runs.runs?.find(item => item.id === pendingRun.id);
-			approvedExecution = executions.executions?.find(item => item.id === pendingExecution.id);
-			approvedReceipt = receipts.receipts?.find(item => item.toolExecutionId === pendingExecution.id);
+			pendingApprovalExecution = executions.executions?.find(item => item.id === pendingExecution.id);
+			approvedExecution = executions.executions?.find(item => item.id !== pendingExecution.id && item.idempotencyKey === `${pendingRun.id}:${pendingRun.pendingProviderToolCallId}` && item.toolName === "browser.open-tab");
+			pendingApprovalReceipt = receipts.receipts?.find(item => item.toolExecutionId === pendingExecution.id);
+			approvedReceipt = approvedExecution ? receipts.receipts?.find(item => item.toolExecutionId === approvedExecution.id) : undefined;
 			approvedTab = browserState.browserState?.tabs.find(tab => tab.url === pendingExecution.input.input);
 			approvedBrowserState = browserState.browserState;
-			if (approvedRun?.status === "completed" && approvedExecution?.status === "verified" && approvedReceipt?.approval?.result === "approved_once" && approvedTab) break;
+			if (approvedRun?.status === "completed" && pendingApprovalExecution?.status === "cancelled" && approvedExecution?.status === "verified" && pendingApprovalReceipt?.approval?.result === "approved_once" && approvedReceipt?.approval?.result === "approved_once" && approvedTab) break;
 			await delay(100);
 		}
 		assert.equal(approvedRun?.status, "completed", "The approved native action did not finish its agent run.");
+		assert.equal(pendingApprovalExecution?.status, "cancelled", "The exact pending approval must be consumed after approval.");
 		assert.equal(approvedExecution?.status, "verified", "Core did not verify the approved browser action.");
 		assert.equal(approvedReceipt?.outcome, "verified");
 		assert.equal(approvedReceipt?.approval?.result, "approved_once", "The action receipt must record a one-time approval.");
+		assert.equal(pendingApprovalReceipt?.approval?.result, "approved_once", "The pending receipt must record that the user approved its exact action.");
 		assert(approvedTab, "The approved agent action must open a selectable native user tab.");
 		assert.equal(approvedBrowserState?.activeTabId, approvedTab.id, "The approved native tab must become selected.");
 		assert.equal(approvedActionPageRequests, 1, "The approved fixture must load exactly once.");
@@ -233,7 +237,7 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		assert.equal(actionContext.execution?.status, "verified", actionContext.error);
 		assert(actionContext.execution.output.visibleText.includes("Opened after the visible Kestrel approval."), "The selected native page must render readable fixture content.");
 		await home.screenshot({ path: join(evidence, "native-approved-action-completed.png") });
-		receipt.phases.push({ phase: "native-Home-visible-approval-gated-browser-open", passed: true, sessionId: pendingRun.sessionId, runId: pendingRun.id, executionId: pendingExecution.id, tabId: approvedTab.id, approval: approvedReceipt.approval.result, pageRequests: approvedActionPageRequests, modelFollowups: approvedActionFollowups, selected: true, renderedFixture: true, providerKind: "deterministic-loopback-fixture" });
+		receipt.phases.push({ phase: "native-Home-visible-approval-gated-browser-open", passed: true, sessionId: pendingRun.sessionId, runId: pendingRun.id, pendingExecutionId: pendingExecution.id, executionId: approvedExecution.id, tabId: approvedTab.id, approval: approvedReceipt.approval.result, pageRequests: approvedActionPageRequests, modelFollowups: approvedActionFollowups, selected: true, renderedFixture: true, providerKind: "deterministic-loopback-fixture" });
 
 		// Hold one real request at the endpoint; a provider edit must not stop it
 		// or persist the requested credential. Releasing it must finish normally.

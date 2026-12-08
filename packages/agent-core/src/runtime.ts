@@ -2149,7 +2149,7 @@ export class AgentRuntime extends EventEmitter {
 			alwaysRequireApproval ||
 			(sessionApprovalPolicy === "ask" && !definition.descriptor.readOnly);
 		const oneTimeApprovalGrant =
-			options.approvalStatus === "approved" && requiresExplicitApproval
+			options.approvalStatus === "approved"
 				? this.validOneTimeApprovalGrant(
 						session.id,
 						toolName,
@@ -4696,7 +4696,6 @@ export class AgentRuntime extends EventEmitter {
 			blocked.toolName === toolName &&
 			blocked.status === "blocked" &&
 			blocked.output?.approvalRequired === true &&
-			blocked.output?.persistentApprovalAllowed === false &&
 			JSON.stringify(this.approvalInput(blocked)) === JSON.stringify(input)
 			? blocked
 			: undefined;

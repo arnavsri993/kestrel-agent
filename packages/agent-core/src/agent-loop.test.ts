@@ -1229,7 +1229,11 @@ describe("provider-neutral agent loop", () => {
 		);
 		expect(receivedSignal?.aborted).toBe(true);
 		expect(database.listToolExecutions(session.id)).toMatchObject([
-			{ toolName: "test.cooperative-wait", status: "blocked" },
+			{
+				toolName: "test.cooperative-wait",
+				status: "cancelled",
+				error: "The approved one-time grant was consumed.",
+			},
 			{
 				toolName: "test.cooperative-wait",
 				status: "failed",

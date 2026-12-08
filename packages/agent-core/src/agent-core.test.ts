@@ -1159,6 +1159,13 @@ describe("core agent request path", () => {
 			await expect(core.agentLoop.run({ sessionId: other.id, workingTaskId: taskId, model: "fixture-model", providerIds: ["resume-fixture"], userContent: [{ type: "text", text: "Use another task" }] })).rejects.toThrow(/does not belong/);
 			const resumed = await core.handle({ type: "runtime-resume-agent", runId: waiting.run.id, approvalDecision: "approved" });
 			expect(resumed).toMatchObject({ ok: true, run: { status: "completed", workingTaskId: taskId } });
+			const pendingExecution = waiting.ok ? waiting.execution : undefined;
+			expect(pendingExecution).toMatchObject({ status: "blocked", output: { approvalRequired: true } });
+			expect(database.getToolExecution(pendingExecution!.id)).toMatchObject({ status: "cancelled", error: "The approved one-time grant was consumed." });
+			const verifiedExecution = database.listToolExecutions(session.id, "fixture.write").find((execution) => execution.status === "verified");
+			expect(verifiedExecution).toBeDefined();
+			expect(database.getActionReceiptForExecution(pendingExecution!.id)?.approval).toEqual({ required: true, result: "approved_once" });
+			expect(database.getActionReceiptForExecution(verifiedExecution!.id)?.approval).toEqual({ required: true, result: "approved_once" });
 			expect(database.getWorkingTask(taskId)).toMatchObject({ status: "completed", outcomeSummary: "Fixture action completed.", evidence: expect.arrayContaining([{ type: "run", id: waiting.run.id, label: "Agent execution" }]) });
 			expect(database.listWorkingTasks({ sessionId: session.id, includeCompleted: true })).toHaveLength(1);
 			expect(calls).toBe(2);
