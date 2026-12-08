@@ -391,6 +391,34 @@ const CRX3_SIGNATURE_PREFIX = Buffer.from("CRX3 SignedData\0", "utf8");
 
 type CrxProof = { publicKey: Buffer; signature: Buffer };
 
+export type ChromeWebStoreCrxDiagnosticCode =
+	| "not_crx3"
+	| "invalid_header_length"
+	| "missing_signed_identity"
+	| "signed_identity_mismatch"
+	| "invalid_proof_encoding"
+	| "no_supported_proof"
+	| "proof_key_mismatch"
+	| "invalid_public_key"
+	| "invalid_signature";
+
+export class ChromeWebStoreCrxValidationError extends Error {
+	constructor(
+		readonly diagnosticCode: ChromeWebStoreCrxDiagnosticCode,
+		message: string,
+	) {
+		super(message);
+		this.name = "ChromeWebStoreCrxValidationError";
+	}
+}
+
+function crxValidationError(
+	diagnosticCode: ChromeWebStoreCrxDiagnosticCode,
+	message: string,
+): ChromeWebStoreCrxValidationError {
+	return new ChromeWebStoreCrxValidationError(diagnosticCode, message);
+}
+
 export type VerifiedChromeWebStoreCrx = {
 	archive: Buffer;
 	publicKey: Buffer;
@@ -523,25 +551,35 @@ export function validateChromeWebStoreCrx(
 		buffer.toString("utf8", 0, 4) !== CRX3_MAGIC ||
 		buffer.readUInt32LE(4) !== 3
 	) {
-		throw new Error("Chrome Web Store download was not a verifiable CRX3 package.");
+		throw crxValidationError(
+			"not_crx3",
+			"Chrome Web Store download was not a verifiable CRX3 package.",
+		);
 	}
 	const headerLength = buffer.readUInt32LE(8);
 	const headerStart = 12;
 	const headerEnd = headerStart + headerLength;
 	if (!Number.isSafeInteger(headerEnd) || headerEnd >= buffer.length)
-		throw new Error("Invalid CRX3 header format.");
+		throw crxValidationError("invalid_header_length", "Invalid CRX3 header format.");
 
 	const header = buffer.subarray(headerStart, headerEnd);
 	const archive = buffer.subarray(headerEnd);
 	const signedHeaders = protobufBytes(header, 10_000);
 	if (signedHeaders.length !== 1)
-		throw new Error("CRX3 package is missing its signed identity.");
+		throw crxValidationError(
+			"missing_signed_identity",
+			"CRX3 package is missing its signed identity.",
+		);
 	const signedHeader = signedHeaders[0];
-	if (!signedHeader) throw new Error("CRX3 package is missing its signed identity.");
+	if (!signedHeader)
+		throw crxValidationError("missing_signed_identity", "CRX3 package is missing its signed identity.");
 	const crxIds = protobufBytes(signedHeader, 1);
 	const crxId = crxIds[0];
 	if (crxIds.length !== 1 || !crxId || extensionIdFromBytes(crxId) !== expectedExtensionId)
-		throw new Error("Chrome Web Store download identity did not match the requested extension.");
+		throw crxValidationError(
+			"signed_identity_mismatch",
+			"Chrome Web Store download identity did not match the requested extension.",
+		);
 
 	const signedHeaderLength = Buffer.alloc(4);
 	signedHeaderLength.writeUInt32LE(signedHeader.length, 0);
@@ -551,24 +589,44 @@ export function validateChromeWebStoreCrx(
 		signedHeader,
 		archive,
 	]);
-	const verifiedProof = crx3Proofs(header).find((proof) => {
+	let proofs: CrxProof[];
+	try {
+		proofs = crx3Proofs(header);
+	} catch {
+		throw crxValidationError("invalid_proof_encoding", "Chrome Web Store package signature could not be verified.");
+	}
+	if (proofs.length === 0)
+		throw crxValidationError("no_supported_proof", "Chrome Web Store package signature could not be verified.");
+	const matchingProofs = proofs.filter(
+		(proof) => extensionIdFromPublicKey(proof.publicKey) === expectedExtensionId,
+	);
+	if (matchingProofs.length === 0)
+		throw crxValidationError(
+			"proof_key_mismatch",
+			"Chrome Web Store download identity did not match the requested extension.",
+		);
+	let hasUsablePublicKey = false;
+	for (const proof of matchingProofs) {
 		try {
-			return (
-				extensionIdFromPublicKey(proof.publicKey) === expectedExtensionId &&
-				verify(
-					"sha256",
-					signedData,
-					createPublicKey({ key: proof.publicKey, format: "der", type: "spki" }),
-					proof.signature,
-				)
-			);
+			const publicKey = createPublicKey({
+				key: proof.publicKey,
+				format: "der",
+				type: "spki",
+			});
+			hasUsablePublicKey = true;
+			if (verify("sha256", signedData, publicKey, proof.signature))
+				return { archive, publicKey: Buffer.from(proof.publicKey) };
 		} catch {
-			return false;
+			// Try every proof for the requested identity; no proof is trusted unless
+			// the signature over this exact archive verifies.
 		}
-	});
-	if (!verifiedProof)
-		throw new Error("Chrome Web Store package signature could not be verified.");
-	return { archive, publicKey: Buffer.from(verifiedProof.publicKey) };
+	}
+	if (!hasUsablePublicKey)
+		throw crxValidationError(
+			"invalid_public_key",
+			"Chrome Web Store package signature could not be verified.",
+		);
+	throw crxValidationError("invalid_signature", "Chrome Web Store package signature could not be verified.");
 }
 
 function injectVerifiedManifestKey(extensionDir: string, publicKey: Buffer): void {

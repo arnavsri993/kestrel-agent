@@ -463,6 +463,11 @@ try {
 	}
 	report.ok = true;
 } catch (error) {
+	const nativeCrxDiagnostics = [...new Set(
+		[...output.matchAll(/KESTREL_NATIVE_CWS_VALIDATION:([a-z_]+)/g)].map((match) => match[1]),
+	)].slice(-4);
+	if (nativeCrxDiagnostics.length > 0)
+		report.nativeCrxValidationDiagnostics = nativeCrxDiagnostics;
 	if (browser) try {
 		const diagnostics = await browser.newBrowserCDPSession();
 		report.targetsAtFailure = await diagnostics.send("Target.getTargets", { filter: [{}] });
@@ -490,5 +495,12 @@ try {
 	report.executableUnchanged = createHash("sha256").update(await readFile(executable)).digest("hex") === report.executableSha256;
 	if (!report.executableUnchanged) { report.ok = false; process.exitCode = 1; report.error = "The candidate executable changed during verification."; }
 	await writeFile(join(evidence, "report.json"), JSON.stringify(report, null, 2));
-	console.log(JSON.stringify({ ok: report.ok, error: report.error, evidence }));
+	console.log(JSON.stringify({
+		ok: report.ok,
+		error: report.error,
+		evidence,
+		...(report.nativeCrxValidationDiagnostics
+			? { nativeCrxValidationDiagnostics: report.nativeCrxValidationDiagnostics }
+			: {}),
+	}));
 }

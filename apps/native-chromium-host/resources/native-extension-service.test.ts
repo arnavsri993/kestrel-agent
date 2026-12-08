@@ -221,6 +221,26 @@ describe("Node native extension service", () => {
     expect(JSON.stringify(result)).not.toContain("/private");
   });
 
+  it("logs only a fixed CRX validation code when native diagnostics are explicitly enabled", async () => {
+    const previous = process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS;
+    process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS = "1";
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { service, fetchMock } = setup();
+      fetchMock.mockResolvedValue(new Response(Buffer.from("not-a-crx")));
+      const result = await service.handle({ type: "browser-inspect-extension-url", urlOrId: fixture.id });
+      expect(result).toEqual({
+        ok: false,
+        error: "Kestrel rejected the package because its Chrome Web Store signature could not be verified.",
+      });
+      expect(diagnostic).toHaveBeenCalledWith("KESTREL_NATIVE_CWS_VALIDATION:not_crx3");
+      expect(JSON.stringify(result)).not.toContain("not_crx3");
+    } finally {
+      if (previous === undefined) delete process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS;
+      else process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS = previous;
+    }
+  });
+
   it("does not restore a registry record redirected to an arbitrary unpacked directory", async () => {
     const { service, profileRoot } = setup();
     await install(service);

@@ -6,7 +6,10 @@ import {
 	browserExtensionOperationErrorMessage,
 	chromeWebStoreInstallErrorMessage,
 } from "../../desktop/src/browser-extension-error";
-import { BrowserExtensionManager } from "../../desktop/src/main/browser-extension-manager";
+import {
+	BrowserExtensionManager,
+	ChromeWebStoreCrxValidationError,
+} from "../../desktop/src/main/browser-extension-manager";
 import type { ChromiumExtensionHostPort } from "../../desktop/src/main/chromium-extension-host-port";
 import { ChromiumExtensionRuntime } from "../../desktop/src/main/chromium-extension-runtime";
 
@@ -154,6 +157,12 @@ export function createNativeExtensionService({
 			const storeOperation =
 				request.type === "browser-inspect-extension-url" ||
 				request.type === "browser-install-extension-url";
+			if (
+				storeOperation &&
+				process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS === "1" &&
+				cause instanceof ChromeWebStoreCrxValidationError
+			)
+				console.error("KESTREL_NATIVE_CWS_VALIDATION:" + cause.diagnosticCode);
 			const mapper = storeOperation
 				? chromeWebStoreInstallErrorMessage
 				: browserExtensionOperationErrorMessage;

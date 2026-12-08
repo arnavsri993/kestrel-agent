@@ -595,14 +595,20 @@ describe("Chrome Web Store CRX validation", () => {
 
 	it("rejects unverifiable archive input and mismatched identities", () => {
 		const { archive, crx, id } = signedCrx3();
-		expect(() => validateChromeWebStoreCrx(archive, id)).toThrow(/verifiable CRX3/i);
-		expect(() => validateChromeWebStoreCrx(crx, "a".repeat(32))).toThrow(/identity/i);
+		let archiveFailure: unknown;
+		try { validateChromeWebStoreCrx(archive, id); } catch (error) { archiveFailure = error; }
+		expect(archiveFailure).toMatchObject({ diagnosticCode: "not_crx3", message: expect.stringMatching(/verifiable CRX3/i) });
+		let identityFailure: unknown;
+		try { validateChromeWebStoreCrx(crx, "a".repeat(32)); } catch (error) { identityFailure = error; }
+		expect(identityFailure).toMatchObject({ diagnosticCode: "signed_identity_mismatch", message: expect.stringMatching(/identity/i) });
 		const tampered = Buffer.from(crx);
 		const lastIndex = tampered.length - 1;
 		const lastByte = tampered[lastIndex];
 		if (lastByte === undefined) throw new Error("Expected a non-empty CRX");
 		tampered[lastIndex] = lastByte ^ 1;
-		expect(() => validateChromeWebStoreCrx(tampered, id)).toThrow(/signature/i);
+		let signatureFailure: unknown;
+		try { validateChromeWebStoreCrx(tampered, id); } catch (error) { signatureFailure = error; }
+		expect(signatureFailure).toMatchObject({ diagnosticCode: "invalid_signature", message: expect.stringMatching(/signature/i) });
 	});
 
 	it("rejects archive paths that could escape the managed extension directory", () => {
