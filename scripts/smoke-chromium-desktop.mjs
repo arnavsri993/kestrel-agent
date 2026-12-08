@@ -61,14 +61,6 @@ const profile=await prepareNativeBrowserFixtureProfile({
  profile:await mkdtemp(join(tmpdir(),'kestrel-chromium-desktop-canary-')),storage:fixtureStorage,
 });
 const downloadPath=join(profile,'test-downloads');
-if(fixtureStorage.mode==='test-key'){
- await mkdir(downloadPath,{mode:0o700});await mkdir(join(profile,'Default'),{mode:0o700});
- if(workspaceFixture)await prepareNativeWorkspaceFixture(profile);
- // CEF's Chrome profile is not an off-the-record context registered with the
- // Browser CDP handler. Configure its real preference before first startup so
- // the download canary writes only into this disposable profile.
- await writeFile(join(profile,'Default/Preferences'),JSON.stringify({download:{default_directory:downloadPath,prompt_for_download:false,directory_upgrade:true}}),{mode:0o600});
-}
 const {UserBrowserStateSchema}=await tsImport('../packages/shared-types/src/contracts.ts',import.meta.url);
 const {isChromeWebStoreUrl}=await tsImport('../packages/shared-types/src/chrome-web-store.ts',import.meta.url);
 const lifecycle=process.env.KESTREL_TEST_NATIVE_WINDOW_LIFECYCLE==='1';
@@ -249,13 +241,15 @@ async function extensionTabWindowId(endpoint,targetId,url){
 }
 try{
  let {context,home,endpoint}=await start();
- if(fixtureStorage.mode==='production-vault'){
-  // The native host must create the production vault in an otherwise empty
-  // profile. Add the canary's browser download preference only after that first
-  // clean stop, then restart before any acceptance checks begin.
+ {
+  // The native host must create the selected vault in an otherwise empty
+  // profile. Add browser preferences and workspace fixture data only after that
+  // first clean stop, then restart before any acceptance checks begin.
   await close();
   await captureNativeBrowserFixtureStorage({profile,storage:fixtureStorage});
   await mkdir(downloadPath,{mode:0o700});
+  await mkdir(join(profile,'Default'),{mode:0o700,recursive:true});
+  if(fixtureStorage.mode==='test-key'&&workspaceFixture)await prepareNativeWorkspaceFixture(profile);
   const preferencesPath=join(profile,'Default/Preferences'),preferencesInfo=await lstat(preferencesPath);
   assert(preferencesInfo.isFile()&&!preferencesInfo.isSymbolicLink()&&preferencesInfo.uid===process.getuid()&&preferencesInfo.nlink===1&&preferencesInfo.size<=8*1024*1024);
   const preferencesBytes=await readFile(preferencesPath);assert(preferencesBytes.length<=8*1024*1024);
