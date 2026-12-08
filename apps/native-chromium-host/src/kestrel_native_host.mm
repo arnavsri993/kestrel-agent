@@ -64,6 +64,7 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_extension_workbench.h"
 #include "kestrel_native_credentials.h"
 #include "kestrel_native_core_keychain.h"
+#include "kestrel_native_sandbox_policy.h"
 #include "kestrel_native_profile_transfer.h"
 #include "kestrel_browser_local_vault.h"
 #include "kestrel_profile_reservation.h"
@@ -6982,6 +6983,7 @@ std::string bundled_shell_url() {
 }
 
 int main(int argc, char* argv[]) {
+  argc = kestrel::EnforceNativeSandboxArguments(argc, argv);
   bool legacy_selector = false;
   for (int i = 1; i < argc; ++i) {
     if (std::string(argv[i]).rfind("--kestrel-", 0) == 0) legacy_selector = true;
@@ -7234,7 +7236,8 @@ int main(int argc, char* argv[]) {
     CefSettings settings;
     // The production path is sandboxed. This switch exists only to make a
     // failed local signing diagnosis explicit; it is never a shipping fallback.
-    settings.no_sandbox = has_argument(argc, argv, "--kestrel-allow-no-sandbox");
+    settings.no_sandbox =
+        kestrel::NativeSandboxDisabledRequested(argc, argv);
     settings.persist_session_cookies = true;
     const auto cache_path = native_default_shell
         ? std::optional<std::string>(std::string(default_profile_root.fileSystemRepresentation))

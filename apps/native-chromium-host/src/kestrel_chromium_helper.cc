@@ -6,25 +6,15 @@
 #include "include/wrapper/cef_library_loader.h"
 #include "kestrel_chromium_app.h"
 #include "kestrel_cef_lifecycle.h"
-
-namespace {
-
-bool no_sandbox_requested(int argc, char* argv[]) {
-  for (int index = 1; index < argc; ++index) {
-    if (std::strcmp(argv[index], "--kestrel-allow-no-sandbox") == 0 ||
-        std::strcmp(argv[index], "--no-sandbox") == 0)
-      return true;
-  }
-  return false;
-}
-
-}  // namespace
+#include "kestrel_native_sandbox_policy.h"
 
 int main(int argc, char* argv[]) {
+  argc = kestrel::EnforceNativeSandboxArguments(argc, argv);
   // A shipping Kestrel process does not use this escape hatch. It exists only
   // to diagnose local signing failures without misrepresenting them as a
   // production-ready browser process.
-  const bool no_sandbox = no_sandbox_requested(argc, argv);
+  const bool no_sandbox =
+      kestrel::NativeSandboxDisabledRequested(argc, argv);
   CefScopedSandboxContext sandbox_context;
   if (!no_sandbox && !sandbox_context.Initialize(argc, argv)) {
     std::cerr << "Kestrel Chromium helper could not initialize its sandbox."

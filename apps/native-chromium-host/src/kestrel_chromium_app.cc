@@ -1,6 +1,7 @@
 #include "kestrel_chromium_app.h"
 #include "kestrel_native_chromium_startup_policy.h"
 #include "kestrel_cef_lifecycle.h"
+#include "kestrel_native_sandbox_policy.h"
 
 #include <fstream>
 #include <iostream>
@@ -213,6 +214,7 @@ KestrelChromiumApp::KestrelChromiumApp(
 void KestrelChromiumApp::OnBeforeCommandLineProcessing(
     const CefString& process_type,
     CefRefPtr<CefCommandLine> command_line) {
+  kestrel::EnforceNativeSandboxPolicy(command_line);
   const uint32_t startup_policy = kestrel_native_chromium_startup_policy(
       process_type.empty(), extension_workbench_, user_extensions_enabled_,
       live_extensions_enabled_,
