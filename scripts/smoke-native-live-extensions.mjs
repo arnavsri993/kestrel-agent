@@ -464,7 +464,7 @@ try {
 	report.ok = true;
 } catch (error) {
 	const nativeCrxDiagnostics = [...new Set(
-		[...output.matchAll(/KESTREL_NATIVE_CWS_VALIDATION:([a-z_]+)/g)].map((match) => match[1]),
+		[...output.matchAll(/KESTREL_NATIVE_CWS_VALIDATION:([a-z0-9_]+)/g)].map((match) => match[1]),
 	)].slice(-4);
 	if (nativeCrxDiagnostics.length > 0)
 		report.nativeCrxValidationDiagnostics = nativeCrxDiagnostics;

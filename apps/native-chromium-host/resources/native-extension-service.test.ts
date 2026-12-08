@@ -233,8 +233,8 @@ describe("Node native extension service", () => {
         ok: false,
         error: "Kestrel rejected the package because its Chrome Web Store signature could not be verified.",
       });
-      expect(diagnostic).toHaveBeenCalledWith("KESTREL_NATIVE_CWS_VALIDATION:not_crx3");
-      expect(JSON.stringify(result)).not.toContain("not_crx3");
+      expect(diagnostic).toHaveBeenCalledWith("KESTREL_NATIVE_CWS_VALIDATION:plain_text_response");
+      expect(JSON.stringify(result)).not.toContain("plain_text_response");
     } finally {
       if (previous === undefined) delete process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS;
       else process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS = previous;

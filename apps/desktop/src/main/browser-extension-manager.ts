@@ -393,6 +393,15 @@ type CrxProof = { publicKey: Buffer; signature: Buffer };
 
 export type ChromeWebStoreCrxDiagnosticCode =
 	| "not_crx3"
+	| "empty_response"
+	| "truncated_response"
+	| "truncated_crx"
+	| "unsupported_crx_version"
+	| "unsigned_zip_response"
+	| "html_response"
+	| "json_response"
+	| "xml_response"
+	| "plain_text_response"
 	| "invalid_header_length"
 	| "missing_signed_identity"
 	| "signed_identity_mismatch"
@@ -417,6 +426,29 @@ function crxValidationError(
 	message: string,
 ): ChromeWebStoreCrxValidationError {
 	return new ChromeWebStoreCrxValidationError(diagnosticCode, message);
+}
+
+function diagnoseNonCrx3Response(buffer: Buffer): ChromeWebStoreCrxDiagnosticCode {
+	if (buffer.length === 0) return "empty_response";
+	const magic = buffer.toString("utf8", 0, 4);
+	if (magic === CRX3_MAGIC) {
+		if (buffer.length < 8) return "truncated_crx";
+		return buffer.readUInt32LE(4) === 3 ? "truncated_crx" : "unsupported_crx_version";
+	}
+	if (buffer.subarray(0, 2).equals(Buffer.from([0x50, 0x4b])))
+		return "unsigned_zip_response";
+	const prefix = buffer
+		.subarray(0, 256)
+		.toString("utf8")
+		.replace(/^\uFEFF/, "")
+		.trimStart()
+		.toLowerCase();
+	if (/^(?:<!doctype\s+html\b|<html\b|<head\b)/.test(prefix)) return "html_response";
+	if (prefix.startsWith("<?xml")) return "xml_response";
+	if (prefix.startsWith("{") || prefix.startsWith("[")) return "json_response";
+	if (/^[\t\n\r\x20-\x7e]+$/.test(prefix)) return "plain_text_response";
+	if (buffer.length < 12) return "truncated_response";
+	return "not_crx3";
 }
 
 export type VerifiedChromeWebStoreCrx = {
@@ -552,7 +584,7 @@ export function validateChromeWebStoreCrx(
 		buffer.readUInt32LE(4) !== 3
 	) {
 		throw crxValidationError(
-			"not_crx3",
+			diagnoseNonCrx3Response(buffer),
 			"Chrome Web Store download was not a verifiable CRX3 package.",
 		);
 	}

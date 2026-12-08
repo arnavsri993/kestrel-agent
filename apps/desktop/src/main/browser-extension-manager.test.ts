@@ -597,7 +597,7 @@ describe("Chrome Web Store CRX validation", () => {
 		const { archive, crx, id } = signedCrx3();
 		let archiveFailure: unknown;
 		try { validateChromeWebStoreCrx(archive, id); } catch (error) { archiveFailure = error; }
-		expect(archiveFailure).toMatchObject({ diagnosticCode: "not_crx3", message: expect.stringMatching(/verifiable CRX3/i) });
+		expect(archiveFailure).toMatchObject({ diagnosticCode: "unsigned_zip_response", message: expect.stringMatching(/verifiable CRX3/i) });
 		let identityFailure: unknown;
 		try { validateChromeWebStoreCrx(crx, "a".repeat(32)); } catch (error) { identityFailure = error; }
 		expect(identityFailure).toMatchObject({ diagnosticCode: "signed_identity_mismatch", message: expect.stringMatching(/identity/i) });
@@ -609,6 +609,23 @@ describe("Chrome Web Store CRX validation", () => {
 		let signatureFailure: unknown;
 		try { validateChromeWebStoreCrx(tampered, id); } catch (error) { signatureFailure = error; }
 		expect(signatureFailure).toMatchObject({ diagnosticCode: "invalid_signature", message: expect.stringMatching(/signature/i) });
+	});
+
+	it.each([
+		{ label: "empty", payload: Buffer.alloc(0), diagnosticCode: "empty_response" },
+		{ label: "HTML", payload: Buffer.from("<!doctype html><title>Unavailable</title>"), diagnosticCode: "html_response" },
+		{ label: "JSON", payload: Buffer.from('{"error":"unavailable"}'), diagnosticCode: "json_response" },
+		{ label: "XML", payload: Buffer.from('<?xml version="1.0"?><error/>'), diagnosticCode: "xml_response" },
+		{ label: "plain text", payload: Buffer.from("Forbidden"), diagnosticCode: "plain_text_response" },
+		{ label: "legacy CRX", payload: Buffer.concat([Buffer.from("Cr24"), Buffer.from([2, 0, 0, 0])]), diagnosticCode: "unsupported_crx_version" },
+		{ label: "truncated CRX3", payload: Buffer.concat([Buffer.from("Cr24"), Buffer.from([3, 0, 0, 0])]), diagnosticCode: "truncated_crx" },
+	] as const)("reports a bounded diagnostic for a non-CRX3 $label response", ({ payload, diagnosticCode }) => {
+		let failure: unknown;
+		try { validateChromeWebStoreCrx(payload, "a".repeat(32)); } catch (error) { failure = error; }
+		expect(failure).toMatchObject({
+			diagnosticCode,
+			message: "Chrome Web Store download was not a verifiable CRX3 package.",
+		});
 	});
 
 	it("rejects archive paths that could escape the managed extension directory", () => {
