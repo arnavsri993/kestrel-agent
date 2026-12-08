@@ -6,6 +6,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { selectSettingsSection } from "./desktop-browser-test-helpers.mjs";
 import { nativePanelProbe } from "./native-panel-probe.mjs";
 
+export const nativeProviderCanaryModel = "native-canary";
+
+export function nativeApprovedBrowserActionToolCallSse(actionUrl) {
+	const eventId = "native-approved-browser-action";
+	return [
+		`data: ${JSON.stringify({ id: eventId, model: nativeProviderCanaryModel, choices: [{ delta: { tool_calls: [{ index: 0, id: "native-approved-browser-action-call", type: "function", function: { name: "browser.open-tab", arguments: JSON.stringify({ input: actionUrl }) } }] } }] })}`,
+		`data: ${JSON.stringify({ id: eventId, model: nativeProviderCanaryModel, choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+		"data: [DONE]",
+	].join("\n\n") + "\n\n";
+}
+
+export function nativeApprovedBrowserActionFollowupSse(answer) {
+	return `data: ${JSON.stringify({ id: "native-approved-browser-action-complete", model: nativeProviderCanaryModel, choices: [{ delta: { content: answer }, finish_reason: "stop" }], usage: { prompt_tokens: 11, completion_tokens: 8 } })}\n\ndata: [DONE]\n\n`;
+}
+
 // The Home account can receive independent welcome/background traffic. Give
 // the refusal its own endpoint and prove that route works before asserting
 // that the rejected request never creates a Core run or reaches HTTP.
@@ -94,19 +109,14 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		if (JSON.stringify(body.messages).includes(approvedActionPrompt) && !approvedActionToolCallIssued) {
 			approvedActionToolCallIssued = true;
 			const actionUrl = `http://127.0.0.1:${server.address().port}/approved-action`;
-			const eventId = "native-approved-browser-action";
 			response.writeHead(200, { "content-type": "text/event-stream" });
-			response.end([
-				`data: ${JSON.stringify({ id: eventId, model, choices: [{ delta: { tool_calls: [{ index: 0, id: "native-approved-browser-action-call", type: "function", function: { name: "browser.open-tab", arguments: JSON.stringify({ input: actionUrl }) } }] } }] })}`,
-				`data: ${JSON.stringify({ id: eventId, model, choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
-				"data: [DONE]",
-			].join("\n\n") + "\n\n");
+			response.end(nativeApprovedBrowserActionToolCallSse(actionUrl));
 			return;
 		}
 		if (JSON.stringify(body.messages).includes(approvedActionPrompt) && approvedActionToolCallIssued) {
 			approvedActionFollowups++;
 			response.writeHead(200, { "content-type": "text/event-stream" });
-			response.end(`data: ${JSON.stringify({ id: "native-approved-browser-action-complete", model, choices: [{ delta: { content: approvedActionAnswer }, finish_reason: "stop" }], usage: { prompt_tokens: 11, completion_tokens: 8 } })}\n\ndata: [DONE]\n\n`);
+			response.end(nativeApprovedBrowserActionFollowupSse(approvedActionAnswer));
 			return;
 		}
 		response.writeHead(200, { "content-type": "text/event-stream" });
