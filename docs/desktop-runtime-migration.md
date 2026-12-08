@@ -157,12 +157,14 @@ macOS Keychain / Chromium Keychain is opt-in via `--kestrel-real-keychain` /
 `Kestrel Native Safe Storage` so Electron items are never silently opened.
 Remote pages receive no Kestrel bridge.
 
-In the explicit stock-CEF test-key mode, Chromium keeps mock storage but the
-marked, empty temporary profile still provisions Kestrel's separate local
-browser-vault key. This lets native password and personal-info UI smokes exercise
-the encrypted Kestrel store. Creation remains bounded by the disposable-profile
-marker and `NativeLocalVault` freshness checks; release builds reject this mode.
-It is fixture coverage, not production-vault acceptance.
+In the explicit stock-CEF test-key mode, Chromium keeps mock storage. A marked
+disposable temporary profile may provision Kestrel's browser-vault key using a
+development-only software envelope, because hosted smoke runners may not have
+a Secure Enclave. The generated test profile is private and disposable; the
+software envelope does not prove production key protection or device binding.
+Creation is bounded by the disposable-profile marker, Core test-key metadata,
+and `NativeLocalVault` freshness checks; release builds reject this mode.
+Production profiles always require the Secure Enclave vault path.
 
 `build:native-chromium-host` produces an ad-hoc-signed development bundle with
 a separate development identity. It does not call `install:mac:dev`, replace

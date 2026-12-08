@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include "kestrel_browser_local_vault.h"
 #include "kestrel_local_vault.h"
+#include <CommonCrypto/CommonHMAC.h>
 #include <array>
 #include <cstring>
 #include <dlfcn.h>
@@ -75,9 +76,49 @@ void ClearKey(std::vector<unsigned char>* key) {
   key->clear();
 }
 
+#if !KESTREL_NATIVE_RELEASE_BUILD
+// The stock-CEF smoke profile contains generated data only and lives under a
+// private temporary directory. Keep its master readable only in this explicit
+// development path; this software envelope is not production key protection.
+class DisposableTestCrypto final : public NativeLocalVaultCrypto {
+ public:
+  bool Seal(const std::string&, const std::vector<unsigned char>& master,
+            std::vector<unsigned char>* envelope) override {
+    if (!envelope || master.size() != 32) return false;
+    *envelope = {'K', 'T', 'T', 'V'};
+    envelope->insert(envelope->end(), master.begin(), master.end());
+    return true;
+  }
+  bool Open(const std::string&, const std::vector<unsigned char>& envelope,
+            std::vector<unsigned char>* master) override {
+    if (!master || envelope.size() != 36 || envelope[0] != 'K' ||
+        envelope[1] != 'T' || envelope[2] != 'T' || envelope[3] != 'V')
+      return false;
+    master->assign(envelope.begin() + 4, envelope.end());
+    return true;
+  }
+  bool Derive(const std::string& context,
+              const std::vector<unsigned char>& master,
+              const std::string& purpose,
+              std::vector<unsigned char>* key) override {
+    if (!key || master.size() != 32 || purpose.empty()) return false;
+    std::string input = context;
+    input.push_back('\0');
+    input.append(purpose);
+    key->resize(32);
+    CCHmac(kCCHmacAlgSHA256, master.data(), master.size(), input.data(),
+           input.size(), key->data());
+    return true;
+  }
+};
+#endif
+
 bool ConfigureNativeBrowserLocalVaultImpl(
     const std::string& profile, bool disposable_test, std::string* error,
-    std::shared_ptr<NativeLocalVaultCrypto> test_crypto) {
+    std::shared_ptr<NativeLocalVaultCrypto> test_crypto,
+    std::shared_ptr<NativeLocalVaultCrypto>* disposable_test_crypto_out) {
+  (void)test_crypto;
+  if (disposable_test_crypto_out) disposable_test_crypto_out->reset();
   LoadedVaultApi api;
   if (disposable_test) {
     if (api.library && !api.version && !api.configure &&
@@ -86,12 +127,20 @@ bool ConfigureNativeBrowserLocalVaultImpl(
       // mode, but Kestrel's password and form-info store still needs its own
       // protected profile key. Provision it only after validating the private
       // temp-profile marker; existing or damaged profiles fail closed.
-      NativeLocalVault vault(std::move(test_crypto));
+#if KESTREL_NATIVE_RELEASE_BUILD
+      if (error) *error = "Mock browser storage is restricted to marked disposable development profiles.";
+      return false;
+#else
+      if (!test_crypto) test_crypto = std::make_shared<DisposableTestCrypto>();
+      NativeLocalVault vault(test_crypto);
       std::vector<unsigned char> key;
       const bool ready = vault.GetKey(
-          profile, "browser-autofill-vault/v1", true, &key, error);
+          profile, "browser-autofill-vault/v1", true, &key, error, true);
       ClearKey(&key);
+      if (ready && disposable_test_crypto_out)
+        *disposable_test_crypto_out = std::move(test_crypto);
       return ready;
+#endif
     }
     if (api.version || api.configure) {
       if (error) *error = "This vault-enabled engine requires a fresh production-vault profile. Mock storage is unsupported.";
@@ -116,9 +165,11 @@ bool ConfigureNativeBrowserLocalVaultImpl(
 }
 
 bool ConfigureNativeBrowserLocalVault(const std::string& profile,
-                                     bool disposable_test, std::string* error) {
+                                     bool disposable_test, std::string* error,
+                                     std::shared_ptr<NativeLocalVaultCrypto>* disposable_test_crypto) {
   return ConfigureNativeBrowserLocalVaultImpl(profile, disposable_test,
-                                                error, nullptr);
+                                                error, nullptr,
+                                                disposable_test_crypto);
 }
 
 #if defined(KESTREL_NATIVE_BROWSER_LOCAL_VAULT_TESTING)
@@ -126,6 +177,6 @@ bool ConfigureNativeBrowserLocalVaultForTesting(
     const std::string& profile, bool disposable_test,
     std::shared_ptr<NativeLocalVaultCrypto> crypto, std::string* error) {
   return ConfigureNativeBrowserLocalVaultImpl(profile, disposable_test,
-                                                error, std::move(crypto));
+                                                error, std::move(crypto), nullptr);
 }
 #endif

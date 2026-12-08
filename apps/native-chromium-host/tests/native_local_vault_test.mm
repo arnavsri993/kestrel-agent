@@ -62,8 +62,24 @@ int main(int argc, char** argv) {
   CHECK(writeFile(marked / ".kestrel-native-default-v1", "kestrel-native-v1\n"));
   CHECK(writeFile(marked / ".kestrel-native-test-profile-v1", "native-test-profile-v1\n"));
   CHECK(writeFile(marked / ".kestrel-desktop.lock", ""));
-  CHECK(vault.GetKey(marked.string(), kCore, true, &key, &error));
+  CHECK(!vault.GetKey(marked.string(), kCore, true, &key, &error));
+  CHECK(key.empty() && !fs::exists(marked / kVault));
+  CHECK(vault.GetKey(marked.string(), kCore, true, &key, &error, true));
   CHECK(key.size() == 32 && fs::exists(marked / kVault));
+  auto marked_with_core_key = profile(root, "marked-with-core-key");
+  CHECK(writeFile(marked_with_core_key / ".kestrel-native-test-profile-v1", "native-test-profile-v1\n"));
+  CHECK(writeFile(marked_with_core_key / ".kestrel-native-test-core-key-v1", std::string(32, 'k')));
+  key = {9};
+  CHECK(!vault.GetKey(marked_with_core_key.string(), kCore, true, &key, &error));
+  CHECK(key.empty() && !fs::exists(marked_with_core_key / kVault));
+  CHECK(vault.GetKey(marked_with_core_key.string(), kCore, true, &key, &error, true));
+  CHECK(key.size() == 32 && fs::exists(marked_with_core_key / kVault));
+  auto insecure_core_key = profile(root, "insecure-test-core-key");
+  CHECK(writeFile(insecure_core_key / ".kestrel-native-test-profile-v1", "native-test-profile-v1\n"));
+  CHECK(writeFile(insecure_core_key / ".kestrel-native-test-core-key-v1", std::string(32, 'k'), 0644));
+  key = {9};
+  CHECK(!vault.GetKey(insecure_core_key.string(), kCore, true, &key, &error, true));
+  CHECK(key.empty() && !fs::exists(insecure_core_key / kVault));
   for (const std::string marker : {".kestrel-native-default-v1", ".kestrel-native-test-profile-v1", ".kestrel-desktop.lock"}) {
     auto dir = profile(root, "bad-marker-" + marker); CHECK(writeFile(dir / marker, "wrong"));
     const int before = crypto->seal_calls; key = {9};

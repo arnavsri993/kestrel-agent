@@ -838,7 +838,9 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
   const bool browser_test = disposable_test_key &&
       HasArgument(argc, argv, "--kestrel-test-profile-key") &&
       HasArgument(argc, argv, "--kestrel-durable-profile");
-  if (!ConfigureNativeBrowserLocalVault(resolved, browser_test, &vault_error)) {
+  std::shared_ptr<NativeLocalVaultCrypto> disposable_test_vault_crypto;
+  if (!ConfigureNativeBrowserLocalVault(resolved, browser_test, &vault_error,
+                                        &disposable_test_vault_crypto)) {
     std::cerr << vault_error << std::endl;
     NSAlert* alert = [[NSAlert alloc] init];
     alert.messageText = @"Local vault unavailable";
@@ -846,7 +848,8 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     [alert runModal];
     return 1;
   }
-  auto native_browser_vault = std::make_shared<NativeBrowserVault>();
+  auto native_browser_vault = std::make_shared<NativeBrowserVault>(
+      std::move(disposable_test_vault_crypto));
   if (!native_browser_vault->Open(resolved, &vault_error)) {
     native_browser_vault.reset();
     std::cerr << "Kestrel's protected browser password and autofill storage is unavailable." << std::endl;

@@ -49,33 +49,44 @@ bool StillProfile(int fd, const std::string& path) {
   return fstat(fd, &held) == 0 && lstat(path.c_str(), &current) == 0 &&
          PrivateDirectory(held) && PrivateDirectory(current) && SameFile(held, current);
 }
-bool FreshProfile(int parent) {
+bool FreshProfile(int parent, bool allow_disposable_test_profile) {
   const int copy = openat(parent, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (copy < 0) return false;
   DIR* directory = fdopendir(copy);
   if (!directory) { close(copy); return false; }
   bool fresh = true;
+  bool saw_test_marker = false;
+  bool saw_test_core_key = false;
   errno = 0;
   while (dirent* entry = readdir(directory)) {
     const std::string name(entry->d_name);
     if (name == "." || name == "..") continue;
     const char* marker = nullptr;
+    const bool test_core_key = name == ".kestrel-native-test-core-key-v1";
     if (name == ".kestrel-native-default-v1") marker = "kestrel-native-v1\n";
-    else if (name == ".kestrel-native-test-profile-v1") marker = "native-test-profile-v1\n";
+    else if (name == ".kestrel-native-test-profile-v1" && allow_disposable_test_profile) {
+      marker = "native-test-profile-v1\n";
+      saw_test_marker = true;
+    }
+    else if (test_core_key && allow_disposable_test_profile) saw_test_core_key = true;
     else if (name != ".kestrel-desktop.lock") { fresh = false; break; }
     File file(openat(parent, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     struct stat info {}; std::array<char, 64> bytes {};
-    const ssize_t count = file.fd >= 0 ? read(file.fd, bytes.data(), bytes.size()) : -1;
-    const size_t expected = marker ? strlen(marker) : 0;
+    // The Core test-key file is a secret. Validate its metadata without ever
+    // reading its contents into this process.
+    const ssize_t count = file.fd >= 0 && !test_core_key
+        ? read(file.fd, bytes.data(), bytes.size()) : (test_core_key ? 0 : -1);
+    const size_t expected = test_core_key ? kKeyBytes : (marker ? strlen(marker) : 0);
     if (file.fd < 0 || fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode) ||
         info.st_uid != getuid() || info.st_nlink != 1 || (info.st_mode & 0777) != 0600 ||
-        info.st_size != static_cast<off_t>(expected) || count != static_cast<ssize_t>(expected) ||
+        info.st_size != static_cast<off_t>(expected) ||
+        (!test_core_key && count != static_cast<ssize_t>(expected)) ||
         (marker && memcmp(bytes.data(), marker, expected) != 0)) { fresh = false; break; }
     errno = 0;
   }
   if (errno != 0) fresh = false;
   closedir(directory);
-  return fresh;
+  return fresh && (!saw_test_core_key || saw_test_marker);
 }
 enum class ReadResult { Found, Missing, Invalid };
 ReadResult ReadEnvelope(int parent, std::vector<unsigned char>* result) {
@@ -165,7 +176,11 @@ NativeLocalVault::NativeLocalVault(std::shared_ptr<NativeLocalVaultCrypto> crypt
 
 bool NativeLocalVault::GetKey(const std::string& profile, const std::string& purpose,
                               bool allow_create, std::vector<unsigned char>* key,
-                              std::string* error) {
+                              std::string* error,
+                              bool allow_disposable_test_profile) {
+#if defined(KESTREL_NATIVE_RELEASE_BUILD) && KESTREL_NATIVE_RELEASE_BUILD
+  allow_disposable_test_profile = false;
+#endif
   Clear(key);
   auto fail = [&](const char* message) { if (error) *error = message; Clear(key); return false; };
   if (!key || profile.empty() || profile.front() != '/' || profile.size() > 4000 ||
@@ -181,25 +196,27 @@ bool NativeLocalVault::GetKey(const std::string& profile, const std::string& pur
   if (parent.fd < 0 || !StillProfile(parent.fd, profile))
     return fail("Local vault profile is unavailable or not private; data was preserved.");
   const std::string context = "com.kestrel.local-vault.profile.v1:" + profile;
-  std::vector<unsigned char> envelope;
-  ReadResult state = ReadEnvelope(parent.fd, &envelope);
+  Secret envelope;
+  ReadResult state = ReadEnvelope(parent.fd, &envelope.bytes);
   if (state == ReadResult::Missing && allow_create) {
-    if (!FreshProfile(parent.fd))
+    if (!FreshProfile(parent.fd, allow_disposable_test_profile))
       return fail("An existing profile has no local vault. Explicit migration or recovery is required; data was preserved.");
     // An interrupted creation is never repaired by implicitly replacing a key.
     // A successful publish is authenticated again through the read path below.
     Secret generated; generated.bytes.resize(kKeyBytes);
     if (CCRandomGenerateBytes(generated.bytes.data(), generated.bytes.size()) != kCCSuccess ||
-        !crypto_->Seal(context, generated.bytes, &envelope) ||
-        !StillProfile(parent.fd, profile) || !FreshProfile(parent.fd) ||
-        !PublishEnvelope(parent.fd, envelope))
+        !crypto_->Seal(context, generated.bytes, &envelope.bytes) ||
+        !StillProfile(parent.fd, profile) ||
+        !FreshProfile(parent.fd, allow_disposable_test_profile) ||
+        !PublishEnvelope(parent.fd, envelope.bytes))
       return fail("Local vault could not be securely created; data was preserved.");
-    state = ReadEnvelope(parent.fd, &envelope);
+    Clear(&envelope.bytes);
+    state = ReadEnvelope(parent.fd, &envelope.bytes);
   }
   if (state != ReadResult::Found)
     return fail("Local vault is missing or invalid. Existing data requires explicit migration or recovery.");
   Secret master;
-  if (!crypto_->Open(context, envelope, &master.bytes) || master.bytes.size() != kKeyBytes ||
+  if (!crypto_->Open(context, envelope.bytes, &master.bytes) || master.bytes.size() != kKeyBytes ||
       !crypto_->Derive(context, master.bytes, purpose, key) || key->size() != kKeyBytes ||
       !StillProfile(parent.fd, profile))
     return fail("Local vault cannot unlock on this Mac; data was preserved.");

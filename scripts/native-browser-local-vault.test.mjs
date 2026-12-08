@@ -38,10 +38,11 @@ describe.skipIf(process.platform !== "darwin")("native browser local vault frame
   }
  }, 160000);
  afterAll(() => { if (temporary) rmSync(temporary, { recursive: true, force: true }); });
- function profile(name, { existing = false, marker = false, markerMode = 0o600 } = {}) {
+ function profile(name, { existing = false, marker = false, markerMode = 0o600, testCoreKey = false } = {}) {
   const path = join(profiles, name); mkdirSync(path, { mode: 0o700 });
   if (existing) mkdirSync(join(path, "Profile 1"), { mode: 0o700 });
   if (marker) { const file = join(path, ".kestrel-native-test-profile-v1"); writeFileSync(file, "native-test-profile-v1\n", { mode: markerMode }); chmodSync(file, markerMode); }
+  if (testCoreKey) { const file = join(path, ".kestrel-native-test-core-key-v1"); writeFileSync(file, Buffer.alloc(32, 0x6b), { mode: 0o600 }); chmodSync(file, 0o600); }
   return realpathSync(path);
  }
  function invoke(app, path, mode, success = false, createsVault = false) {
@@ -73,7 +74,7 @@ describe.skipIf(process.platform !== "darwin")("native browser local vault frame
   expect(invoke("dev-current", path, "mock")).toContain("Mock storage is unsupported");
  });
  it("allows stock mock mode only for a marked private development profile", () => {
-  const valid = profile("stock-valid", { marker: true });
+  const valid = profile("stock-valid", { marker: true, testCoreKey: true });
   expect(statSync(join(valid, ".kestrel-native-test-profile-v1")).mode & 0o777).toBe(0o600);
   expect(invoke("dev-stock", valid, "mock", true, true)).toBe("ok");
   expect(invoke("dev-stock", profile("stock-unmarked"), "mock")).toContain("restricted to marked disposable");

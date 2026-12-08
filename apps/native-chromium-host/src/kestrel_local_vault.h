@@ -4,8 +4,9 @@
 #include <string>
 #include <vector>
 
-// Injection is for native file-safety fixtures only. Production always uses
-// the Secure Enclave implementation; there is no runtime software fallback.
+// Real profiles always use the Secure Enclave implementation. An explicitly
+// marked disposable development profile may inject software crypto for smoke
+// tests; that path is not available to release builds.
 class NativeLocalVaultCrypto {
  public:
   virtual ~NativeLocalVaultCrypto() = default;
@@ -26,10 +27,13 @@ class NativeLocalVault {
   explicit NativeLocalVault(std::shared_ptr<NativeLocalVaultCrypto> crypto = nullptr);
   // The caller must establish that this is a genuinely fresh profile before
   // allow_create=true. Missing, damaged, inaccessible or moved vaults never
-  // cause key replacement. This device-bound vault is not a portable backup.
+  // cause key replacement. Set allow_disposable_test_profile only after the
+  // development host has independently validated the marked temp profile.
+  // Real device-bound vaults are not portable backups.
   bool GetKey(const std::string& canonical_profile_root,
               const std::string& purpose, bool allow_create,
-              std::vector<unsigned char>* key, std::string* error);
+              std::vector<unsigned char>* key, std::string* error,
+              bool allow_disposable_test_profile = false);
 
  private:
   std::shared_ptr<NativeLocalVaultCrypto> crypto_;
