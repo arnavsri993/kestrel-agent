@@ -7475,7 +7475,7 @@ int main(int argc, char* argv[]) {
         []() -> CefRefPtr<CefClient> {
           return chrome_tab_model_enabled && main_client_owner
               ? main_client_owner->ChromeDefaultClient() : nullptr;
-        }, "", "", native_default_shell));
+        }, "", "", native_default_shell, shell_url));
     if (!kestrel_cef_initialize(&main_args, &settings,
                                 KestrelCefAppToCapi(app.get()), nullptr)) {
       std::cerr << "Kestrel could not initialize Chromium." << std::endl;

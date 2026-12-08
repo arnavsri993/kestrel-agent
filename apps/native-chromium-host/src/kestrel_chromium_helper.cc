@@ -1,5 +1,6 @@
 #include <cstring>
 #include <iostream>
+#include <string>
 
 #include "include/cef_app.h"
 #include "include/cef_sandbox_mac.h"
@@ -32,14 +33,22 @@ int main(int argc, char* argv[]) {
   CefMainArgs main_args(argc, argv);
   bool extension_workbench = false;
   bool user_extensions_enabled = false;
+  std::string trusted_shell_url;
+  constexpr char kTrustedShellUrlPrefix[] = "--kestrel-trusted-shell-url=";
   for (int index = 1; index < argc; ++index) {
     if (std::strcmp(argv[index], "--kestrel-extension-workbench") == 0)
       extension_workbench = true;
     if (std::strcmp(argv[index], "--kestrel-user-extensions") == 0)
       user_extensions_enabled = true;
+    if (std::strncmp(argv[index], kTrustedShellUrlPrefix,
+                     sizeof(kTrustedShellUrlPrefix) - 1) == 0) {
+      trusted_shell_url =
+          argv[index] + sizeof(kTrustedShellUrlPrefix) - 1;
+    }
   }
   CefRefPtr<KestrelChromiumApp> app(new KestrelChromiumApp(
-      {}, extension_workbench, user_extensions_enabled));
+      {}, extension_workbench, user_extensions_enabled, {}, {}, {}, {}, false,
+      trusted_shell_url));
   return kestrel_cef_execute_process(&main_args,
                                      KestrelCefAppToCapi(app.get()), nullptr);
 }

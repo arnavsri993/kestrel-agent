@@ -83,12 +83,11 @@ namespace {
 // preload. Keep it confined to Kestrel's bundled UI document. A user browser
 // tab gets a distinct CEF request context and must never receive this object
 // (or the message-router query functions it depends on).
-bool is_trusted_kestrel_document(CefRefPtr<CefFrame> frame) {
+bool is_trusted_kestrel_document(CefRefPtr<CefFrame> frame,
+                                 const std::string& trusted_shell_url) {
   if (!frame || !frame->IsMain()) return false;
   const std::string url = frame->GetURL().ToString();
-  return url == "kestrel://app/index.html" ||
-         (url.starts_with("file://") &&
-          url.find("/kestrel-shell/index.html") != std::string::npos);
+  return !trusted_shell_url.empty() && url == trusted_shell_url;
 }
 
 constexpr char kKestrelBridgeSource[] = R"JS(
@@ -201,7 +200,8 @@ KestrelChromiumApp::KestrelChromiumApp(
     DefaultClient default_client,
     std::string desktop_ui_path,
     std::string desktop_ui_extension_id,
-    bool live_extensions_enabled)
+    bool live_extensions_enabled,
+    std::string trusted_shell_url)
     : on_context_initialized_(std::move(on_context_initialized)),
       default_client_(std::move(default_client)),
       extension_workbench_(extension_workbench),
@@ -209,7 +209,8 @@ KestrelChromiumApp::KestrelChromiumApp(
       isolated_profile_root_(std::move(isolated_profile_root)),
       desktop_ui_path_(std::move(desktop_ui_path)),
       desktop_ui_extension_id_(std::move(desktop_ui_extension_id)),
-      live_extensions_enabled_(live_extensions_enabled) {}
+      live_extensions_enabled_(live_extensions_enabled),
+      trusted_shell_url_(std::move(trusted_shell_url)) {}
 
 void KestrelChromiumApp::OnBeforeCommandLineProcessing(
     const CefString& process_type,
@@ -355,6 +356,9 @@ CefRefPtr<CefClient> KestrelChromiumApp::GetDefaultClient() {
 
 void KestrelChromiumApp::OnBeforeChildProcessLaunch(
     CefRefPtr<CefCommandLine> command_line) {
+  if (!trusted_shell_url_.empty())
+    command_line->AppendSwitchWithValue("kestrel-trusted-shell-url",
+                                        trusted_shell_url_);
   if (!desktop_ui_path_.empty()) command_line->AppendSwitch("kestrel-chromium-desktop");
   if (extension_workbench_)
     command_line->AppendSwitch("kestrel-extension-workbench");
@@ -372,7 +376,8 @@ void KestrelChromiumApp::OnContextCreated(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefV8Context> context) {
-  if (!is_trusted_kestrel_document(frame) || !renderer_router_) {
+  if (!is_trusted_kestrel_document(frame, trusted_shell_url_) ||
+      !renderer_router_) {
     return;
   }
   renderer_router_->OnContextCreated(browser, frame, context);
@@ -396,7 +401,8 @@ void KestrelChromiumApp::OnContextReleased(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefV8Context> context) {
-  if (is_trusted_kestrel_document(frame) && renderer_router_) {
+  if (is_trusted_kestrel_document(frame, trusted_shell_url_) &&
+      renderer_router_) {
     renderer_router_->OnContextReleased(browser, frame, context);
   }
 }

@@ -32,7 +32,8 @@ class KestrelChromiumApp final : public CefApp,
       DefaultClient default_client = {},
       std::string desktop_ui_path = {},
       std::string desktop_ui_extension_id = {},
-      bool live_extensions_enabled = false);
+      bool live_extensions_enabled = false,
+      std::string trusted_shell_url = {});
 
   void OnBeforeCommandLineProcessing(
       const CefString& process_type,
@@ -68,6 +69,7 @@ class KestrelChromiumApp final : public CefApp,
   const std::string desktop_ui_path_;
   const std::string desktop_ui_extension_id_;
   const bool live_extensions_enabled_;
+  const std::string trusted_shell_url_;
   CefRefPtr<CefMessageRouterRendererSide> renderer_router_;
 
   IMPLEMENT_REFCOUNTING(KestrelChromiumApp);
