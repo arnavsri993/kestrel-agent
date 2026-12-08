@@ -1,10 +1,18 @@
 # Browser autofill validation
 
-Kestrel's autofill is a local protected-store implementation for its Electron browser views. It is not Microsoft Edge's native password manager, and a passing fixture suite does not establish equivalent website coverage.
+Kestrel uses local protected stores for autofill. Electron has a full browser-view
+implementation; native Chromium password and personal-info paths are tracked
+separately and require candidate-bound acceptance. Kestrel is not Microsoft
+Edge's password manager, and passing fixtures do not establish equivalent
+website coverage.
 
 ## Verified behavior
 
-Run `corepack pnpm build:desktop && corepack pnpm test:desktop-autofill` for real Electron preload and complete desktop checks. CI runs this suite after the visible browser smoke.
+Run `corepack pnpm build:desktop && corepack pnpm test:desktop-autofill` for the
+Electron preload and desktop checks. On Apple Silicon macOS, run
+`corepack pnpm package:mac:dev && corepack pnpm test:packaged-desktop-autofill:arm64`
+to exercise the packaged executable with an isolated test profile. CI runs both
+source and packaged checks after the visible browser smoke.
 
 The suite covers:
 

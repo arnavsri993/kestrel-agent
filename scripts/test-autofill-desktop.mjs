@@ -42,6 +42,9 @@ try {
  await page.evaluate(()=>{localStorage.setItem('kestrel:onboarded','yes');localStorage.setItem('kestrel:default-browser-prompted','yes');});
  await page.reload();
  const request=(input)=>page.evaluate((input)=>window.kestrel.request(input),input);
+	const agentToggle=page.locator('#browser-agent-toggle');
+	if((await agentToggle.getAttribute('aria-expanded'))!=='true') await agentToggle.click();
+	await page.locator('#browser-agent-toggle[aria-expanded="true"]').waitFor();
  await page.getByRole('button', {name: /^Model:/}).click();
  await expect(page.locator('.model-selector-menu')).toBeVisible();
  assert.equal(await page.locator('.model-selector-menu').evaluate(node=>getComputedStyle(node).backgroundImage),'none');
