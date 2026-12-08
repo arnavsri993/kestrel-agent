@@ -91,22 +91,25 @@ assert.match(
 const profile = await realpath(await mkdtemp(join(tmpdir(), "kestrel-chromium-desktop-canary-")));
 await prepareNativeBrowserFixtureProfile({ profile, storage });
 let storageInitialization;
-if (storage.mode === "production-vault") {
-	// Provision Chromium's production vault while the generated browser profile
-	// is still empty. The extension registry is written only after that first
-	// owned launch, since a populated unsealed profile must fail closed.
+{
+	// Initialize either vault mode while the generated browser profile is still
+	// empty. The extension registry is written only after that first owned
+	// launch, since a populated unsealed profile must fail closed.
 	let initializer;
 	let initializerBrowser;
 	let initializerOutput = "";
 	let initializerCleanExit = false;
+	const storageArgs = nativeBrowserFixtureStorageArgs(storage);
+	if (storage.mode === "production-vault") assert(!storageArgs.some((arg) => /test-profile-key|mock-keychain|real-keychain/i.test(arg)));
 	const args = [
 		"--kestrel-cache-path", profile,
 		"--kestrel-user-extensions",
 		...(normalTabModel ? ["--kestrel-chrome-tab-model"] : ["--kestrel-chrome-extension-view"]),
 		"--kestrel-ephemeral-core", "--kestrel-renderer", "--kestrel-durable-profile",
-		"--enable-automation", "--remote-debugging-port=0",
+		...storageArgs,
+		...(storage.mode === "production-vault" ? ["--enable-automation"] : []),
+		"--remote-debugging-port=0",
 	];
-	assert(!args.some((arg) => /test-profile-key|mock-keychain|real-keychain/i.test(arg)));
 	assertNativeBrowserFixtureStopped(storage);
 	assert.equal(await candidateDigest(app), candidateSha256, "Selected native candidate changed before profile initialization.");
 	initializer = spawn(executable, args, { stdio: ["ignore", "pipe", "pipe"], env: nativeBrowserFixtureStorageEnv(storage) });
@@ -127,7 +130,7 @@ if (storage.mode === "production-vault") {
 			if (endpoint) break;
 			await delay(100);
 		}
-		assert(endpoint, `Production-vault profile initialization had no DevTools endpoint: ${initializerOutput}`);
+		assert(endpoint, `Native profile initialization had no DevTools endpoint: ${initializerOutput}`);
 		for (let attempt = 0; attempt < 600 && !initializerOutput.includes("KESTREL_NATIVE_CHROMIUM_RENDERER_BRIDGE_READY"); attempt++) {
 			assert.equal(initializer.exitCode, null, initializerOutput);
 			await delay(100);
@@ -138,11 +141,15 @@ if (storage.mode === "production-vault") {
 		try {
 			const { arguments: effective } = await session.send("Browser.getBrowserCommandLine");
 			assert(Array.isArray(effective) && effective.includes("--kestrel-durable-profile"));
-			assert(!effective.some((arg) => /^--(?:use-mock-keychain|kestrel-real-keychain|kestrel-test-profile-key)(?:=|$)/.test(arg)));
+			if (storage.mode === "production-vault") {
+				assert(!effective.some((arg) => /^--(?:use-mock-keychain|kestrel-real-keychain|kestrel-test-profile-key)(?:=|$)/.test(arg)));
+			} else {
+				assert(effective.includes("--kestrel-test-profile-key"), "Disposable test-key mode was not enabled for the initializer.");
+			}
 			await session.send("Browser.close");
 		} finally { await session.detach().catch(() => {}); }
 		const outcome = await Promise.race([exited, delay(15000).then(() => null)]);
-		assert(outcome, "Production-vault profile initializer did not stop.");
+		assert(outcome, "Native profile initializer did not stop.");
 		assert.deepEqual(outcome, { code: 0, signal: null }, initializerOutput);
 		await initializerBrowser.close().catch(() => {}); initializerBrowser = undefined;
 		await waitForNativeBrowserFixtureStopped(storage);
@@ -156,7 +163,7 @@ if (storage.mode === "production-vault") {
 		}
 		try { await waitForNativeBrowserFixtureStopped(storage); }
 		catch (error) { process.stderr.write(`Retained generated profile because initializer shutdown is unconfirmed: ${profile}\n${String(error)}\n`); }
-		if (!initializerCleanExit) process.stderr.write(`Production-vault profile initialization failed; retained fixture: ${profile}\n${initializerOutput}\n`);
+		if (!initializerCleanExit) process.stderr.write(`Native profile initialization failed; retained fixture: ${profile}\n${initializerOutput}\n`);
 	}
 }
 const registeredFixture = join(profile, 'extension with "quotes" and spaces');
