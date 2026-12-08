@@ -34,6 +34,7 @@ assert.equal(storage.mode, process.env.KESTREL_TEST_NATIVE_LOCAL_VAULT === "1" ?
 const candidateSha256 = storage.candidateSha256;
 const executable = join(app, "Contents/MacOS/Kestrel");
 const id = "bcjindcccaagfpapjjmafapmmgkkhgoa";
+const workerId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
 const listingUrl = `https://chromewebstore.google.com/detail/json-formatter/${id}`;
 const configuredEvidence = process.env.KESTREL_NATIVE_LIVE_EXTENSION_EVIDENCE?.trim();
 const evidence = resolve(configuredEvidence || join(root, ".tmp/native-live-extension-evidence"));
@@ -58,6 +59,70 @@ const report = {
 		? { status: "skipped", reason: "KESTREL_TEST_STORE_FORMATTER_ONLY=1; Google Translate worker canary was not installed." }
 		: { status: "pending", extension: "Google Translate" },
 };
+
+function cwsBodyKind(bytes, status) {
+	if (status === 204 || bytes.length === 0) return "empty";
+	if (bytes.subarray(0, 4).toString("ascii") === "Cr24") {
+		return bytes.length >= 8 && bytes.readUInt32LE(4) === 3 ? "crx3" : "legacy_crx";
+	}
+	if (bytes.subarray(0, 2).equals(Buffer.from([0x50, 0x4b]))) return "zip";
+	const prefix = bytes.toString("utf8").trimStart().toLowerCase();
+	if (/^(?:<!doctype\s+html\b|<html\b|<head\b)/.test(prefix)) return "html";
+	if (prefix.startsWith("<?xml")) return "xml";
+	if (prefix.startsWith("{") || prefix.startsWith("[")) return "json";
+	return "other";
+}
+
+async function probeCws(label, extensionId, productVersion, acceptFormat, userAgent) {
+	const query = new URLSearchParams({
+		response: "redirect", prodversion: productVersion, acceptformat: acceptFormat,
+		x: `id=${extensionId}&installsource=ondemand&uc`,
+	});
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 8_000);
+	try {
+		const response = await fetch(`https://clients2.google.com/service/update2/crx?${query}`, {
+			signal: controller.signal, redirect: "follow",
+			...(userAgent ? { headers: { "user-agent": userAgent } } : {}),
+		});
+		let bytes = Buffer.alloc(0);
+		const reader = response.body?.getReader();
+		try {
+			if (reader) {
+				const result = await reader.read();
+				if (result.value) bytes = Buffer.from(result.value.subarray(0, 64));
+			}
+		} finally {
+			await reader?.cancel().catch(() => {});
+		}
+		const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.toLowerCase() ?? "";
+		return {
+			label, status: response.status, redirected: response.redirected,
+			bodyKind: cwsBodyKind(bytes, response.status),
+			contentTypeClass: contentType.startsWith("text/html") ? "html"
+				: contentType.startsWith("application/json") ? "json"
+					: contentType.startsWith("application/") ? "application" : contentType ? "other" : "missing",
+		};
+	} catch (error) {
+		return { label, errorClass: error?.name === "AbortError" ? "timeout" : "request_failed" };
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
+async function diagnoseCws(browserVersion) {
+	const chromeUserAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browserVersion} Safari/537.36`;
+	const probes = [
+		["formatter-cef-crx3", id, browserVersion, "crx3"],
+		["formatter-stable-crx3", id, "158.0.8127.107", "crx3"],
+		["formatter-cef-crx2-crx3", id, browserVersion, "crx2,crx3"],
+		["formatter-cef-chrome-ua", id, browserVersion, "crx3", chromeUserAgent],
+		["translate-cef-crx3", workerId, browserVersion, "crx3"],
+	];
+	const results = [];
+	for (const args of probes) results.push(await probeCws(...args));
+	return results;
+}
 if (storage.mode === "production-vault") {
 	// Initialize the native local vault while the generated profile is empty.
 	// Store-managed extension state is added only after this sealed first launch.
@@ -281,6 +346,7 @@ async function start() {
 		} catch { return undefined; }
 	}, "inspection endpoint", 45_000);
 	browser = await chromium.connectOverCDP(endpoint);
+	report.browserProductVersion = browser.version();
 	context = browser.contexts()[0];
 	shell = await attachShell(endpoint);
 	await shell.waitForFunction(() => typeof window.kestrel?.request === "function", null, { timeout: 30_000 });
@@ -441,7 +507,6 @@ try {
 	// The worker canary is retained for the default mode. Formatter-only runs
 	// isolate Store lifecycle acceptance from a second Store package install.
 	if (!formatterOnly) {
-		const workerId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
 		const workerReview = await request({ type: "browser-inspect-extension-url", urlOrId: workerId });
 		assert.equal(workerReview.extensionInspection.compatibility.manifest.background, "service_worker");
 		const workerInstall = await request({ type: "browser-install-extension-url", inspectionId: workerReview.extensionInspection.inspectionId });
@@ -468,6 +533,10 @@ try {
 	)].slice(-4);
 	if (nativeCrxDiagnostics.length > 0)
 		report.nativeCrxValidationDiagnostics = nativeCrxDiagnostics;
+	if (process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS === "1" &&
+		nativeCrxDiagnostics.some((code) => code.startsWith("empty_http_"))) {
+		report.nativeCwsProbes = await diagnoseCws(report.browserProductVersion ?? "156.0.8078.80");
+	}
 	if (browser) try {
 		const diagnostics = await browser.newBrowserCDPSession();
 		report.targetsAtFailure = await diagnostics.send("Target.getTargets", { filter: [{}] });
