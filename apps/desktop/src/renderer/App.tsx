@@ -232,6 +232,11 @@ import {
 	type ProjectAppearanceMap,
 	writeProjectAppearances,
 } from "./project-appearance";
+import {
+	readAppTheme,
+	type AppTheme,
+	writeAppTheme,
+} from "./appearance-theme";
 
 const MAX_RENDERER_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
@@ -9512,6 +9517,8 @@ function Settings({
 	browser,
 	browserContextEnabled,
 	onToggleBrowserContext,
+	appearanceTheme,
+	onAppearanceThemeChange,
 	onBack,
 }: {
 	snapshot: WorkspaceSnapshot;
@@ -9522,6 +9529,8 @@ function Settings({
 	browser: UserBrowserController;
 	browserContextEnabled: boolean;
 	onToggleBrowserContext(): void;
+	appearanceTheme: AppTheme;
+	onAppearanceThemeChange(theme: AppTheme): void;
 	onBack?(): void;
 }) {
 	const reduced = useReducedMotion();
@@ -9887,6 +9896,8 @@ function Settings({
 								browser={browser}
 								contextEnabled={browserContextEnabled}
 								onToggleContext={onToggleBrowserContext}
+								appearanceTheme={appearanceTheme}
+								onAppearanceThemeChange={onAppearanceThemeChange}
 								section={section as BrowserSettingsSection}
 							/>
 						)}
@@ -10335,6 +10346,16 @@ function Empty({ title, text }: { title: string; text?: string }) {
 }
 
 export function App() {
+	const [appearanceTheme, setAppearanceTheme] = useState<AppTheme>(
+		() => readAppTheme(window.localStorage),
+	);
+	useLayoutEffect(() => {
+		document.documentElement.dataset.theme = appearanceTheme;
+	}, [appearanceTheme]);
+	const updateAppearanceTheme = (nextTheme: AppTheme) => {
+		setAppearanceTheme(nextTheme);
+		writeAppTheme(window.localStorage, nextTheme);
+	};
 	const browser = useUserBrowser();
 	const nativeCompanionOpen = useNativeCompanionOpen();
 	const nativeDocumentStatus = useNativeDocumentStatus();
@@ -11507,6 +11528,8 @@ export function App() {
 					browser={browser}
 					browserContextEnabled={browserContextEnabled}
 					onToggleBrowserContext={toggleBrowserContext}
+					appearanceTheme={appearanceTheme}
+					onAppearanceThemeChange={updateAppearanceTheme}
 				/>
 			)}
 			{appPageId === "readiness" && <Readiness />}

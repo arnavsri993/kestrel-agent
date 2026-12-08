@@ -13,6 +13,7 @@ import { _electron as electron } from "@playwright/test";
 import {
 	openKestrelDestination,
 	revealNewTabControl,
+	selectSettingsSection,
 } from "./desktop-browser-test-helpers.mjs";
 
 const mainBundle = readFileSync(resolve("apps/desktop/out/main/index.js"), "utf8");
@@ -1480,6 +1481,11 @@ try {
 	});
 	await page.reload();
 	await page.locator(".new-tab-page").waitFor();
+	assert.equal(
+		await page.evaluate(() => document.documentElement.dataset.theme),
+		"dark",
+		"Kestrel must retain its dark default when no theme preference is saved.",
+	);
 	await clickAfterHitTest(
 		page,
 		page.locator("#browser-agent-toggle"),
@@ -1620,10 +1626,47 @@ try {
 	);
 	await page.screenshot({ path: compact100ScreenshotPath });
 
+	await openKestrelDestination(page, "Settings");
+	await selectSettingsSection(page, "browser-appearance", "Appearance & new tab");
+	const themeSelector = page.getByRole("combobox", {
+		name: "Kestrel theme",
+		exact: true,
+	});
+	await themeSelector.waitFor();
+	await themeSelector.selectOption("light");
+	await page.waitForFunction(
+		() => document.documentElement.dataset.theme === "light",
+	);
+	assert.equal(
+		await page.evaluate(() => localStorage.getItem("kestrel:theme")),
+		"light",
+		"The selected Kestrel theme must persist locally.",
+	);
+	await page.reload();
+	await page.waitForFunction(
+		() => document.documentElement.dataset.theme === "light",
+	);
+	assert.equal(
+		await page.evaluate(() =>
+			getComputedStyle(document.documentElement)
+				.getPropertyValue("--canvas")
+				.trim(),
+		),
+		"#f3f4f6",
+		"The light theme must apply its light canvas tokens.",
+	);
+	await openKestrelDestination(page, "New Tab");
+	await page.locator(".new-tab-page").waitFor();
+	const lightThemeScreenshotPath = join(
+		evidenceDirectory,
+		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-light-theme-new-tab.png`,
+	);
+	await page.screenshot({ path: lightThemeScreenshotPath });
+
 	assert.deepEqual(pageErrors, []);
 	assert.deepEqual(await readUnhandledRejections(page), []);
 	process.stdout.write(
-		`Desktop layout smoke passed: startup guard, graphite theme, traffic-control motion, preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\nDesktop layout screenshots: ${wideScreenshotPath}, ${compact200ScreenshotPath}, ${compact100ScreenshotPath}\n`,
+		`Desktop layout smoke passed: startup guard, dark/light theme persistence, traffic-control motion, preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\nDesktop layout screenshots: ${wideScreenshotPath}, ${compact200ScreenshotPath}, ${compact100ScreenshotPath}, ${lightThemeScreenshotPath}\n`,
 	);
 } catch (error) {
 	const evidence = await captureFailureEvidence(error);

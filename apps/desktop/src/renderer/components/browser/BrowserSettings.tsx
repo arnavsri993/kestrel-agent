@@ -18,6 +18,7 @@ import {
   type ChangeEvent,
 } from "react";
 import type { BrowserSettingsSection } from "../../settings-catalog";
+import type { AppTheme } from "../../appearance-theme";
 import { Icon } from "../Icon";
 import { Status } from "../ui";
 import { PasswordSettings } from "./PasswordSettings";
@@ -161,6 +162,8 @@ type BrowserSettingsProps = {
   browser: UserBrowserController;
   contextEnabled: boolean;
   onToggleContext(): void;
+  appearanceTheme: AppTheme;
+  onAppearanceThemeChange(theme: AppTheme): void;
   section?: BrowserSettingsSection;
 };
 
@@ -229,7 +232,7 @@ const NATIVE_SETTINGS_PANELS: Array<{
   ] },
 ];
 
-function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, section = "browser" }: BrowserSettingsProps) {
+function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, appearanceTheme, onAppearanceThemeChange, section = "browser" }: BrowserSettingsProps) {
   const settings = browser.state?.settings;
   const [backgroundError, setBackgroundError] = useState("");
   const [backgroundBusy, setBackgroundBusy] = useState(false);
@@ -501,6 +504,13 @@ function NativeBrowserSettings({ browser, contextEnabled, onToggleContext, secti
           <div className="browser-setting-copy"><strong>Use current page context with agent</strong><p>Kestrel uses the page only when you ask.</p></div>
           <button type="button" className={`switch ${contextEnabled ? "on" : ""}`} role="switch" aria-label="Use current page context with agent" aria-checked={contextEnabled} onClick={onToggleContext}><span /></button>
         </div>}
+        {panel.section === "browser-appearance" && <div className="setting-row browser-setting-row" id="setting-kestrel-theme">
+          <div className="browser-setting-copy"><strong>Kestrel theme</strong><p>Choose the appearance used by Kestrel.</p></div>
+          <select aria-label="Kestrel theme" value={appearanceTheme} onChange={(event) => onAppearanceThemeChange(event.target.value as AppTheme)}>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>}
         {panel.links.map((link) => <div className="setting-row browser-setting-row" id={link.id} key={link.label}>
           <div className="browser-setting-copy"><strong>{link.label}</strong></div>
           <button type="button" className="button secondary" aria-label={`Open ${link.label}`} onClick={() => void open(link.url)}>Open</button>
@@ -520,13 +530,10 @@ function LegacyBrowserSettings({
   browser,
   contextEnabled,
   onToggleContext,
+  appearanceTheme,
+  onAppearanceThemeChange,
   section = "browser",
-}: {
-  browser: UserBrowserController;
-  contextEnabled: boolean;
-  onToggleContext(): void;
-  section?: BrowserSettingsSection;
-}) {
+}: BrowserSettingsProps) {
   const settings = browser.state?.settings;
   const [isDefaultBrowser, setIsDefaultBrowser] = useState<boolean | null>(
     null,
@@ -1295,6 +1302,22 @@ function LegacyBrowserSettings({
                 <Icon name="browser" /> Tabs and appearance
               </h2>
             </header>
+            <div className="setting-row browser-setting-row" id="setting-kestrel-theme">
+              <div className="browser-setting-copy">
+                <strong>Kestrel theme</strong>
+                <p>Choose the appearance used by Kestrel.</p>
+              </div>
+              <select
+                aria-label="Kestrel theme"
+                value={appearanceTheme}
+                onChange={(event) =>
+                  onAppearanceThemeChange(event.target.value as AppTheme)
+                }
+              >
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
             <div
               className="setting-row browser-setting-row"
               id="setting-browser-tab-layout"
