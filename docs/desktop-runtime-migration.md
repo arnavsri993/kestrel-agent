@@ -366,19 +366,30 @@ automation still uses the older Views path and is not migrated in this mode.
 `.tmp/native-user-extension-evidence/compatibility.json`, bound to the tested
 executable's SHA-256. `corepack pnpm test:native-extension-parity` runs the same
 checks with the normal Chrome tab model and exits nonzero until every required
-extension acceptance item has evidence. Kestrel's install/live-toggle flow,
-Chrome Web Store installation and updates remain unverified. The older Views
-probe continues to report failed tab ownership; the normal model derives that
-check from actual create/update/remove behavior. Loading an unpacked fixture
-does not establish arbitrary Store compatibility or install/update support.
+extension acceptance item has evidence. The normal Chrome tab model derives
+tab ownership from actual create/update/remove behavior; the older Views probe
+still reports failed tab ownership. Loading an unpacked fixture does not
+establish arbitrary Store compatibility.
 
-A disposable-profile test of the official JSON Formatter Store listing reached
-Google's "Switch to Chrome" dialog, then stalled on Add to Chrome after choosing
-No thanks. It did not reach a native permission prompt or install an extension.
-The pinned runtime also disables background extension updates through
+The live Store canary now covers one bounded install case. On the disposable
+test-key profile, the native UI downloaded and verified the official Google
+Translate MV3 package (version 2.0.18), showed its declared access and
+compatibility review, and installed it only after approval. The smoke verified
+that its worker had no Kestrel bridge and that extension storage survived
+disable/re-enable, reload and restart before uninstall. The package reported
+partial support: context menus, the extension action, `activeTab`, and other
+declared APIs remain unverified or unsupported. This canary is not general
+Chrome Web Store compatibility or production-vault evidence.
+
+The visible **Check updates** flow fetched the current Store package and
+reported version 2.0.18 as up to date. It did not exercise a version-changing
+update. Background extension updates remain disabled by
 `--disable-background-networking`; see Chromium's
 [background-update check](https://chromium.googlesource.com/chromium/src/+/refs/tags/152.0.7977.83/chrome/browser/extensions/chrome_extensions_browser_client.cc#599).
-These are release blockers, not evidence of a functioning Store installer.
+A separate disposable-profile probe for the JSON Formatter listing received an
+empty HTTP 204 response from the Store and did not install. Store update
+transition, background updates and the remaining supported-API matrix are
+still release blockers.
 
 The retirement gate requires an explicit app candidate and runs strict extension
 acceptance against that candidate. Setting `KESTREL_ACCEPT_ELECTRON_RETIREMENT=1`
