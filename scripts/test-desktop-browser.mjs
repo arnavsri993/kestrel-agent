@@ -1760,32 +1760,32 @@ try {
 	// React refresh and observe a stale button label.
 	let storeActionState;
 	for (let attempt = 0; attempt < 120; attempt++) {
-		storeActionState = await page.evaluate(async (extensionId) => {
-			const region = document.querySelector(
-				'[aria-label="Chrome Web Store installation"]',
-			);
-			const button = region?.querySelector("button");
-			const inventory = await window.kestrel.request({
-				type: "browser-list-extensions",
-			});
-			if (!inventory.ok || !Array.isArray(inventory.extensions)) {
-				return { inventoryReady: false };
-			}
-			const installedStoreExtension = inventory.extensions.find(
-				(extension) => extension.id === extensionId,
-			);
-			const expectedLabel = installedStoreExtension
-				? "Check updates"
-				: "Review & add";
-			const actualLabel = button?.textContent?.trim() ?? "";
-			return {
-				inventoryReady: true,
-				installedStoreExtension: installedStoreExtension ?? null,
-				expectedLabel,
-				actualLabel,
+		const [inventoryState, renderedAction] = await Promise.all([
+			page.evaluate(async (extensionId) => {
+				const inventory = await window.kestrel.request({
+					type: "browser-list-extensions",
+				});
+				if (!inventory.ok || !Array.isArray(inventory.extensions)) {
+					return { inventoryReady: false };
+				}
+				const installedStoreExtension = inventory.extensions.find(
+					(extension) => extension.id === extensionId,
+				);
+				const expectedLabel = installedStoreExtension
+					? "Check updates"
+					: "Review & add";
+				return {
+					inventoryReady: true,
+					installedStoreExtension: installedStoreExtension ?? null,
+					expectedLabel,
+				};
+			}, storeExtensionId),
+			storeInstallBar.getByRole("button").evaluate((button) => ({
+				actualLabel: button.textContent?.trim() ?? "",
 				enabled: button instanceof HTMLButtonElement && !button.disabled,
-			};
-		}, storeExtensionId);
+			})),
+		]);
+		storeActionState = { ...inventoryState, ...renderedAction };
 		assert.ok(
 			storeActionState.inventoryReady,
 			"The browser extension inventory must load before checking its Store action.",
