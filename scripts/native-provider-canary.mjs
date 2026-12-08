@@ -61,7 +61,12 @@ export async function nativeUnselectedAttachmentCanary({ request, profile, recei
 export async function nativeProviderCanary({ settings, home, profile, evidence, receipt, endpoint }) {
 	const secret = "native-provider-header-fixture-secret";
 	const answer = "Native provider task completed through Chromium and Agent Core.";
+	const approvedActionPrompt = "NATIVE_APPROVED_BROWSER_ACTION_FIXTURE";
+	const approvedActionAnswer = "Opened the one approved native browser tab.";
 	let completions = 0;
+	let approvedActionToolCallIssued = false;
+	let approvedActionFollowups = 0;
+	let approvedActionPageRequests = 0;
 	let hold = false;
 	let release;
 	const rejectedPrompt = "NATIVE_PANEL_BUSY_DRAFT_MUST_STAY_IN_HOME";
@@ -70,6 +75,12 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 	let ownedPasteReachedProvider = false;
 	const requests = [];
 	const server = createServer(async (request, response) => {
+		if (request.method === "GET" && request.url === "/approved-action") {
+			approvedActionPageRequests++;
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+			response.end("<!doctype html><title>Native approved action</title><h1>Native approved action fixture</h1><p>Opened after the visible Kestrel approval.</p>");
+			return;
+		}
 		requests.push({ path: request.url, protectedHeader: request.headers["x-kestrel-canary"] === secret });
 		if (request.headers["x-kestrel-canary"] !== secret) { response.writeHead(401); response.end(); return; }
 		if (request.url === "/v1/models") { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ data: [{ id: "native-canary", name: "Native canary model", context_window: 32768 }] })); return; }
@@ -80,6 +91,24 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		if (input.includes(attachmentMarker)) ownedPasteReachedProvider = true;
 		if (hold) await new Promise(resolve => { release = resolve; });
 		if (response.destroyed) return;
+		if (JSON.stringify(body.messages).includes(approvedActionPrompt) && !approvedActionToolCallIssued) {
+			approvedActionToolCallIssued = true;
+			const actionUrl = `http://127.0.0.1:${server.address().port}/approved-action`;
+			const eventId = "native-approved-browser-action";
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			response.end([
+				`data: ${JSON.stringify({ id: eventId, model, choices: [{ delta: { tool_calls: [{ index: 0, id: "native-approved-browser-action-call", type: "function", function: { name: "browser.open-tab", arguments: JSON.stringify({ input: actionUrl }) } }] } }] })}`,
+				`data: ${JSON.stringify({ id: eventId, model, choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+				"data: [DONE]",
+			].join("\n\n") + "\n\n");
+			return;
+		}
+		if (JSON.stringify(body.messages).includes(approvedActionPrompt) && approvedActionToolCallIssued) {
+			approvedActionFollowups++;
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			response.end(`data: ${JSON.stringify({ id: "native-approved-browser-action-complete", model, choices: [{ delta: { content: approvedActionAnswer }, finish_reason: "stop" }], usage: { prompt_tokens: 11, completion_tokens: 8 } })}\n\ndata: [DONE]\n\n`);
+			return;
+		}
 		response.writeHead(200, { "content-type": "text/event-stream" });
 		response.end(`data: ${JSON.stringify({ id: "native-canary-response", model: "native-canary", choices: [{ delta: { content: answer }, finish_reason: "stop" }], usage: { prompt_tokens: 9, completion_tokens: 7 } })}\n\ndata: [DONE]\n\n`);
 	});
@@ -142,7 +171,59 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 			assert(ownedPasteReachedProvider, "The actual Home paste attachment must reach the protected loopback provider through Core.");
 			receipt.phases.push({ phase: "native-Home-large-paste-to-provider-and-unselected-external-file-refusal", passed: true });
 		}
-		receipt.phases.push({ phase: "native-provider-settings-discovery-and-Home-agent", passed: true, accountId: account.id, sessionId, completions });
+		receipt.phases.push({ phase: "native-provider-settings-discovery-and-Home-agent", passed: true, accountId: account.id, sessionId, completions, providerKind: "deterministic-loopback-fixture" });
+
+		// Exercise an Agent Core run and the visible, one-time approval card. The
+		// deterministic local provider can request one harmless local tab, but
+		// Chromium must not navigate until the native Kestrel UI shows the pending
+		// approval and this canary clicks its visible Allow once control.
+		const approvedActionPromptText = `Use browser.open-tab once to open the local fixture. Marker: ${approvedActionPrompt}`;
+		await home.locator("#new-tab-chat-input").fill(approvedActionPromptText);
+		await home.getByRole("button", { name: /^Send message to / }).click();
+		const allowOnce = home.getByRole("button", { name: "Allow once", exact: true });
+		await allowOnce.waitFor({ timeout: 30_000 });
+		const pending = await home.evaluate(() => window.kestrel.request({ type: "runtime-list-pending-tool-approvals" }));
+		assert(pending.ok, pending.error);
+		const pendingExecution = pending.executions?.find(item => item.toolName === "browser.open-tab" && item.status === "blocked");
+		const pendingRun = pending.runs?.find(item => item.status === "waiting_approval" && item.pendingToolExecutionId === pendingExecution?.id);
+		assert(pendingExecution && pendingRun, "The native Home agent did not pause on the requested browser.open-tab approval.");
+		assert.equal(pendingExecution.input?.input, `http://127.0.0.1:${server.address().port}/approved-action`);
+		assert.equal(approvedActionPageRequests, 0, "The local page must not open before approval.");
+		const beforeApproval = await home.evaluate(() => window.kestrel.request({ type: "browser-get-state" }));
+		assert(beforeApproval.ok, beforeApproval.error);
+		assert(!beforeApproval.browserState.tabs.some(tab => tab.url === pendingExecution.input.input), "The pending action opened a tab before approval.");
+		await home.screenshot({ path: join(evidence, "native-approved-action-waiting-approval.png") });
+		await allowOnce.click();
+		let approvedRun, approvedExecution, approvedReceipt, approvedTab, approvedBrowserState;
+		for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+			const runs = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-runs", sessionId }), pendingRun.sessionId);
+			const executions = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-executions", sessionId }), pendingRun.sessionId);
+			const receipts = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-action-receipts", sessionId }), pendingRun.sessionId);
+			const browserState = await home.evaluate(() => window.kestrel.request({ type: "browser-get-state" }));
+			approvedRun = runs.runs?.find(item => item.id === pendingRun.id);
+			approvedExecution = executions.executions?.find(item => item.id === pendingExecution.id);
+			approvedReceipt = receipts.receipts?.find(item => item.toolExecutionId === pendingExecution.id);
+			approvedTab = browserState.browserState?.tabs.find(tab => tab.url === pendingExecution.input.input);
+			approvedBrowserState = browserState.browserState;
+			if (approvedRun?.status === "completed" && approvedExecution?.status === "verified" && approvedReceipt?.approval?.result === "approved_once" && approvedTab) break;
+			await delay(100);
+		}
+		assert.equal(approvedRun?.status, "completed", "The approved native action did not finish its agent run.");
+		assert.equal(approvedExecution?.status, "verified", "Core did not verify the approved browser action.");
+		assert.equal(approvedReceipt?.outcome, "verified");
+		assert.equal(approvedReceipt?.approval?.result, "approved_once", "The action receipt must record a one-time approval.");
+		assert(approvedTab, "The approved agent action must open a selectable native user tab.");
+		assert.equal(approvedBrowserState?.activeTabId, approvedTab.id, "The approved native tab must become selected.");
+		assert.equal(approvedActionPageRequests, 1, "The approved fixture must load exactly once.");
+		assert(approvedActionFollowups > 0, "The model must receive the completed tool result before the run finishes.");
+		const actionMessages = await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-messages", sessionId }), pendingRun.sessionId);
+		assert(actionMessages.ok, actionMessages.error);
+		assert(actionMessages.messages.some(message => message.role === "assistant" && message.content.includes(approvedActionAnswer)), "The model must finish the approved action with a persisted response.");
+		const actionContext = await home.evaluate(({ sessionId, tabId }) => window.kestrel.request({ type: "runtime-call-tool", sessionId, toolName: "browser.current-context", input: { tabId }, idempotencyKey: "native-approved-action-context" }), { sessionId: pendingRun.sessionId, tabId: approvedTab.id });
+		assert.equal(actionContext.execution?.status, "verified", actionContext.error);
+		assert(actionContext.execution.output.visibleText.includes("Opened after the visible Kestrel approval."), "The selected native page must render readable fixture content.");
+		await home.screenshot({ path: join(evidence, "native-approved-action-completed.png") });
+		receipt.phases.push({ phase: "native-Home-visible-approval-gated-browser-open", passed: true, sessionId: pendingRun.sessionId, runId: pendingRun.id, executionId: pendingExecution.id, tabId: approvedTab.id, approval: approvedReceipt.approval.result, pageRequests: approvedActionPageRequests, modelFollowups: approvedActionFollowups, selected: true, renderedFixture: true, providerKind: "deterministic-loopback-fixture" });
 
 		// Hold one real request at the endpoint; a provider edit must not stop it
 		// or persist the requested credential. Releasing it must finish normally.
