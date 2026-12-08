@@ -1608,6 +1608,28 @@ try {
 		return viewport && Math.abs(viewport.getBoundingClientRect().right - innerWidth) <= 1;
 	});
 	assertZoomReflow(await readLayout(page), await readZoomReflow(page), 56);
+	const compactAgentIdentity = await page
+		.locator(".agent-universe-map-identity")
+		.evaluate((element) => {
+			const identity = element.getBoundingClientRect();
+			const workspace = element
+				.closest(".agent-universe-workspace")
+				?.getBoundingClientRect();
+			return workspace
+				? {
+						identityLeft: identity.left,
+						identityRight: identity.right,
+						workspaceLeft: workspace.left,
+						workspaceRight: workspace.right,
+					}
+				: null;
+		});
+	assert.ok(
+		compactAgentIdentity &&
+			compactAgentIdentity.identityLeft >= compactAgentIdentity.workspaceLeft - 1 &&
+			compactAgentIdentity.identityRight <= compactAgentIdentity.workspaceRight + 1,
+		"The compact Agent header must stay within the browser workspace at 200% zoom.",
+	);
 	const compact200ScreenshotPath = join(
 		evidenceDirectory,
 		`${evidenceStamp}-${packagedExecutable ? "packaged" : "source"}-compact-200-percent.png`,
@@ -1655,7 +1677,7 @@ try {
 		"#f3f4f6",
 		"The light theme must apply its light canvas tokens.",
 	);
-	await openKestrelDestination(page, "New Tab");
+	await openKestrelDestination(page, "Browser");
 	await page.locator(".new-tab-page").waitFor();
 	const lightThemeScreenshotPath = join(
 		evidenceDirectory,

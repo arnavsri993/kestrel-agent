@@ -2297,7 +2297,7 @@
 
 @media (max-width: 460px) {
   .agent-universe-map-identity {
-    max-width: calc(100vw - 28px);
+    max-width: 100%;
   }
 
   .agent-universe-map-summary {
