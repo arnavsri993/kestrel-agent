@@ -624,7 +624,9 @@ describe("Chrome Web Store CRX validation", () => {
 		try { validateChromeWebStoreCrx(payload, "a".repeat(32)); } catch (error) { failure = error; }
 		expect(failure).toMatchObject({
 			diagnosticCode,
-			message: "Chrome Web Store download was not a verifiable CRX3 package.",
+			message: diagnosticCode === "empty_response"
+				? "The Chrome Web Store could not provide this extension right now. Try again later."
+				: "Chrome Web Store download was not a verifiable CRX3 package.",
 		});
 	});
 

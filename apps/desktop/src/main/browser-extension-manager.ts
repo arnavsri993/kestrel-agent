@@ -394,6 +394,9 @@ type CrxProof = { publicKey: Buffer; signature: Buffer };
 export type ChromeWebStoreCrxDiagnosticCode =
 	| "not_crx3"
 	| "empty_response"
+	| "empty_http_200"
+	| "empty_http_204"
+	| "empty_http_other_status"
 	| "truncated_response"
 	| "truncated_crx"
 	| "unsupported_crx_version"
@@ -583,9 +586,12 @@ export function validateChromeWebStoreCrx(
 		buffer.toString("utf8", 0, 4) !== CRX3_MAGIC ||
 		buffer.readUInt32LE(4) !== 3
 	) {
+		const diagnosticCode = diagnoseNonCrx3Response(buffer);
 		throw crxValidationError(
-			diagnoseNonCrx3Response(buffer),
-			"Chrome Web Store download was not a verifiable CRX3 package.",
+			diagnosticCode,
+			diagnosticCode === "empty_response"
+				? "The Chrome Web Store could not provide this extension right now. Try again later."
+				: "Chrome Web Store download was not a verifiable CRX3 package.",
 		);
 	}
 	const headerLength = buffer.readUInt32LE(8);
@@ -1193,6 +1199,17 @@ export class BrowserExtensionManager {
 					`Failed to download extension from Chrome Web Store (HTTP ${response.status}).`,
 				);
 			buffer = await readBoundedExtensionResponse(response);
+			if (buffer.length === 0) {
+				const diagnosticCode = response.status === 200
+					? "empty_http_200"
+					: response.status === 204
+						? "empty_http_204"
+						: "empty_http_other_status";
+				throw crxValidationError(
+					diagnosticCode,
+					"The Chrome Web Store could not provide this extension right now. Try again later.",
+				);
+			}
 		} finally {
 			clearTimeout(downloadTimeout);
 		}

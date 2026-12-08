@@ -227,14 +227,14 @@ describe("Node native extension service", () => {
     const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const { service, fetchMock } = setup();
-      fetchMock.mockResolvedValue(new Response(Buffer.from("not-a-crx")));
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
       const result = await service.handle({ type: "browser-inspect-extension-url", urlOrId: fixture.id });
       expect(result).toEqual({
         ok: false,
-        error: "Kestrel rejected the package because its Chrome Web Store signature could not be verified.",
+        error: "The Chrome Web Store could not provide this extension right now. Try again later.",
       });
-      expect(diagnostic).toHaveBeenCalledWith("KESTREL_NATIVE_CWS_VALIDATION:plain_text_response");
-      expect(JSON.stringify(result)).not.toContain("plain_text_response");
+      expect(diagnostic).toHaveBeenCalledWith("KESTREL_NATIVE_CWS_VALIDATION:empty_http_204");
+      expect(JSON.stringify(result)).not.toContain("empty_http_204");
     } finally {
       if (previous === undefined) delete process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS;
       else process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS = previous;
