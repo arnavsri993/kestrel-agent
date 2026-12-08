@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { selectSettingsSection } from "./desktop-browser-test-helpers.mjs";
@@ -23,10 +23,19 @@ async function activateNativeDocument(page) {
 }
 
 export async function prepareNativeWorkspaceFixture(profile) {
-	const folder = join(profile, "workspace-fixture");
+	const canonicalProfile = await realpath(profile);
+	assert.equal(canonicalProfile, profile, "The disposable workspace profile must be canonical.");
+	const folder = join(canonicalProfile, "workspace-fixture");
+	const core = join(canonicalProfile, "native-core");
 	await mkdir(folder, { mode: 0o700 });
-	await mkdir(join(profile, "native-core"), { mode: 0o700 });
-	await writeFile(join(profile, "native-core/workspace-grants.json"), JSON.stringify([{ path: await realpath(folder), name: "Before native rename" }]), { mode: 0o600 });
+	await mkdir(core, { mode: 0o700, recursive: true });
+	const coreInfo = await lstat(core);
+	const currentUid = process.getuid?.();
+	assert(coreInfo.isDirectory() && !coreInfo.isSymbolicLink() &&
+		(currentUid === undefined || coreInfo.uid === currentUid) &&
+		(coreInfo.mode & 0o077) === 0 && await realpath(core) === core,
+		"The native Core fixture must be a canonical, private directory owned by the current user.");
+	await writeFile(join(core, "workspace-grants.json"), JSON.stringify([{ path: await realpath(folder), name: "Before native rename" }]), { mode: 0o600, flag: "wx" });
 }
 
 export async function nativeWorkspaceCanary({ settings, getHome, profile, evidence, receipt, origin, fixtures, fixtureGranted = false }) {

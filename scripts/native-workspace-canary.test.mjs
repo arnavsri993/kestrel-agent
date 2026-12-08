@@ -1,14 +1,25 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { finishNativeWorkspaceCanary } from "./native-workspace-canary.mjs";
+import { finishNativeWorkspaceCanary, prepareNativeWorkspaceFixture } from "./native-workspace-canary.mjs";
 import { createNativeCoreConfiguration, NativeCoreConfigurationBusyError, NATIVE_CORE_CONFIGURATION_BUSY_MESSAGE, nativeHostSettingsErrorMessage } from "../apps/native-chromium-host/resources/native-core-configuration.mjs";
 
 const roots = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 const content = "Native Kestrel workspace fixture. This disposable folder contains no user data.\n";
 const generic = "Kestrel settings could not be applied. Finish or cancel active tasks and check the native profile before retrying.";
+it("uses the host-created private Core directory and refuses to overwrite workspace grants", async () => {
+  const profile = await mkdtemp(join(tmpdir(), "native-workspace-fixture-")); roots.push(profile);
+  const core = join(profile, "native-core"); await mkdir(core, { mode: 0o700 });
+  const grantsPath = join(core, "workspace-grants.json");
+  await prepareNativeWorkspaceFixture(profile);
+  const original = await readFile(grantsPath);
+  expect(JSON.parse(original.toString("utf8"))).toEqual([{ path: join(profile, "workspace-fixture"), name: "Before native rename" }]);
+  await rm(join(profile, "workspace-fixture"), { recursive: true });
+  await expect(prepareNativeWorkspaceFixture(profile)).rejects.toMatchObject({ code: "EEXIST" });
+  expect(await readFile(grantsPath)).toEqual(original);
+});
 async function harness(responses) {
   const path = await mkdtemp(join(tmpdir(), "native-workspace-revoke-")); roots.push(path);
   await writeFile(join(path, "README.md"), content);
