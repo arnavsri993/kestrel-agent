@@ -7,6 +7,7 @@ import { afterEach, it } from "vitest";
 import { validateChromiumSigningClones } from "./native-code-sign-clone.mjs";
 
 const roots = [];
+const identity = stats => ({ dev: stats.dev, ino: stats.ino, nlink: stats.nlink, mode: stats.mode, uid: stats.uid, size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs });
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
  const root = await realpath(await mkdtemp(join(tmpdir(), "kestrel-code-clone-test-"))); roots.push(root);
@@ -23,9 +24,9 @@ async function fixture() {
  return { root, candidate, executable, namespace, container, clone, alias, run };
 }
 it("accounts for the complete byte-identical Chromium clone without changing either bundle", async () => {
- const f = await fixture(), before = await lstat(f.executable), result = await f.run();
+ const f = await fixture(), before = identity(await lstat(f.executable)), result = await f.run();
  assert.equal(result.aliases.length, 1); assert.equal(result.aliases[0].path, f.clone);
- assert.deepEqual(await lstat(f.executable), before);
+ assert.deepEqual(identity(await lstat(f.executable)), before);
 });
 it("accepts a single-link executable without probing a clone namespace", async () => {
  const f = await fixture(); await unlink(f.alias);

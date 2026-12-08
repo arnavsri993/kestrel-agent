@@ -441,7 +441,10 @@ it.each(["public", "symlink", "oversized", "unknown", "excessive"])("refuses uns
   await mkdir(base, { mode: 0o700 }); await mkdir(directory, { mode: 0o700 });
   const path = join(directory, mode === "unknown" ? ".journal-unknown" : ".journal-22345678-1234-4234-8234-123456789abc");
   if (mode === "symlink") await symlink(join(f.target, "Contents", "fixture"), path);
-  else await writeFile(path, mode === "oversized" ? "x".repeat(16385) : "{incomplete", { mode: mode === "public" ? 0o644 : 0o600 });
+  else {
+    await writeFile(path, mode === "oversized" ? "x".repeat(16385) : "{incomplete", { mode: mode === "public" ? 0o644 : 0o600 });
+    await chmod(path, mode === "public" ? 0o644 : 0o600);
+  }
   if (mode === "excessive") await Promise.all(Array.from({ length: 8 }, (_, index) => writeFile(join(directory, `.journal-${index.toString(16).padStart(8, "0")}-1234-4234-8234-123456789abc`), "", { mode: 0o600 })));
   const legacy = vi.fn(); await expect(withNativeInstallLock(f.target, legacy)).rejects.toThrow(/recovery journal:/);
   expect(legacy).not.toHaveBeenCalled(); expect(await candidateDigest(f.target)).toBe(f.previous);

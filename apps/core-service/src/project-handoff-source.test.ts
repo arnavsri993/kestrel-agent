@@ -75,7 +75,7 @@ describe("project handoff witness", () => {
  it("rejects symlinks, FIFOs, and nonprivate permissions", async () => fixture(async root => {
   const path = join(root, "workspace-grants.json"); await symlink("/dev/null", path); await expect(readProjectHandoffSource(root)).rejects.toThrow(); await rm(path);
   execFileSync("mkfifo", [path]); await expect(readProjectHandoffSource(root)).rejects.toThrow(); await rm(path);
-  await writeFile(path, "[]", { mode: 0o644 }); await expect(readProjectHandoffSource(root)).rejects.toThrow(); await chmod(path, 0o600); await chmod(root, 0o755); await expect(readProjectHandoffSource(root)).rejects.toThrow();
+  await writeFile(path, "[]", { mode: 0o644 }); await chmod(path, 0o644); await expect(readProjectHandoffSource(root)).rejects.toThrow(); await chmod(path, 0o600); await chmod(root, 0o755); await expect(readProjectHandoffSource(root)).rejects.toThrow();
  }));
 });
 
