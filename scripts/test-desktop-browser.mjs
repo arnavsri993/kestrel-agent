@@ -1727,16 +1727,12 @@ try {
 	const storeExtensionId = "bcjindcccaagfpapjjmafapmmgkkhgoa";
 	const storeListingUrl =
 		`https://chromewebstore.google.com/detail/json-formatter/${storeExtensionId}`;
-	await page.evaluate(
-		async ({ tabId, input }) => {
-			await window.kestrel.request({
-				type: "browser-navigate",
-				tabId,
-				input,
-			});
-		},
-		{ tabId: storeTab.id, input: storeListingUrl },
-	);
+	// Use the address bar so the renderer applies the navigation response before
+	// checking the Store-specific UI; a separate host request can update browser
+	// state before BrowserWorkspace has rendered that active tab.
+	const storeAddress = page.locator("#browser-address-input");
+	await storeAddress.fill(storeListingUrl);
+	await storeAddress.press("Enter");
 	await waitForBrowserState(
 		(value) =>
 			value.activeTabId === storeTab.id &&
