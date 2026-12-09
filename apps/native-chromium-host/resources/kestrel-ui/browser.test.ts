@@ -7,7 +7,7 @@ const extensionId = "abcdefghijklmnopabcdefghijklmnop";
 const uiUrl = `chrome-extension://${extensionId}/index.html`;
 const sender = { id: extensionId, url: uiUrl, tab: { id: 91, windowId: 7 } };
 
-function makeChrome() {
+function makeChrome({ lastFocusedWindowId = 7 }: { lastFocusedWindowId?: number } = {}) {
 	const storage: Record<string, unknown> = {};
 	const session: Record<string, unknown> = {};
 	const handlers = new Map<string, (...args: any[]) => void>();
@@ -70,7 +70,7 @@ function makeChrome() {
 			onUpdated: event("tab-updated"), onMoved: event("tab-moved"), onAttached: event("tab-attached"), onDetached: event("tab-detached"),
 		},
 		windows: {
-			getLastFocused: invoke(() => ({ id: 7, focused: true })),
+			getLastFocused: invoke(() => ({ id: lastFocusedWindowId, focused: true })),
 			getAll: invoke(() => [...new Set(tabs.map(tab => tab.windowId))].map(id => ({ id }))),
 			update: invoke((id: number) => ({ id })),
 			create: invoke(({ url }: { url: string | string[] }) => {
@@ -432,6 +432,17 @@ describe("native first-party browser adapter", () => {
 		await adapter.request({ type: "browser-navigate", tabId, input: "one & two" }, sender);
 		expect(tabs[0].url).toBe("https://native-provider.example/search?q=one%20%26%20two");
 		expect(chrome.search.query.mock.calls[1]?.[0]).toEqual({ text: "one & two", tabId: 11 });
+	});
+	it("creates UI-requested tabs in the originating Kestrel window when cached focus is stale", async () => {
+		const { chrome, tabs } = makeChrome({ lastFocusedWindowId: 99 });
+		const adapter = createBrowserAdapter(chrome, { uiUrl });
+
+		const result = await adapter.request({ type: "browser-create-tab", input: "kestrel://settings" }, sender);
+		const created = tabs.at(-1);
+
+		expect(result.ok).toBe(true);
+		expect(created).toMatchObject({ windowId: sender.tab.windowId, active: true, url: `${uiUrl}?app=settings` });
+		expect(result.browserState.tabs.find((tab: any) => tab.url === "kestrel://settings")?.id).toBeDefined();
 	});
 	it("fails unavailable search before creating a tab and never substitutes a provider", async () => {
 		const { chrome, tabs } = makeChrome();

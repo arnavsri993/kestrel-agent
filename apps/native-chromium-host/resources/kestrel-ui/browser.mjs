@@ -294,9 +294,11 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 			await invoke(chromeApi.search, "query", { text: address.query, tabId });
 		} else await invoke(chromeApi.tabs, "update", tabId, { url: address.url.startsWith("kestrel://") ? uiUrlFor(address.url) : address.url });
 	}
-	async function createAddress(address, active) {
+	async function createAddress(address, active, originatingWindowId) {
 		assertSearchAvailable(address);
-		const windowId = await focusedWindow();
+		const hasOriginatingWindow = Number.isSafeInteger(originatingWindowId) && originatingWindowId >= 0;
+		const windowId = hasOriginatingWindow ? originatingWindowId : await focusedWindow();
+		if (hasOriginatingWindow) focusedWindowId = originatingWindowId;
 		const url = address.query ? "about:blank" : address.url?.startsWith("kestrel://") || !address.url ? uiUrlFor(address.url) : address.url;
 		const tab = await invoke(chromeApi.tabs, "create", { url, active, ...(windowId === undefined ? {} : { windowId }) });
 		if (address.query) await navigateAddress(tab.id, address);
@@ -641,7 +643,11 @@ export function createBrowserAdapter(chromeApi, { emit = () => {}, uiUrl } = {})
 				try { return await work; } catch (error) { return { ok: false, error: error instanceof BookmarkLimitError ? error.message : "Bookmark changes could not be completed. The result may be incomplete; check bookmarks before trying again." }; }
 			}
 			if (input.type === "browser-create-tab") {
-				await createAddress(input.input ? normalizeAddress(input.input) : { url: "" }, input.active !== false);
+				await createAddress(
+					input.input ? normalizeAddress(input.input) : { url: "" },
+					input.active !== false,
+					sender.tab?.windowId,
+				);
 				return response();
 			}
 			if (input.type === "browser-cancel-download") {
