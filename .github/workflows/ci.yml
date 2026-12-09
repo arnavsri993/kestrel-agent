@@ -234,6 +234,8 @@ jobs:
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
       - name: Compile shared CEF application and window components
         run: corepack pnpm test:native-cef-portability
+      - name: Verify cross-platform CEF wrapper build plan
+        run: corepack pnpm test:native-chromium-wrapper
       - name: Stage the pinned CEF runtime for this OS
         run: corepack pnpm prepare:native-chromium-runtime
       - name: Record the staged CEF archive pin
@@ -245,6 +247,10 @@ jobs:
           path: |
             .tmp/native-chromium-runtime/*/archive.json
             .tmp/native-chromium-runtime/*/runtime-manifest.json
+      - name: Build the pinned CEF C++ wrapper for this OS
+        env:
+          KESTREL_NATIVE_CEF_RUNTIME: ${{ matrix.os == 'windows-latest' && '.tmp/native-chromium-runtime/windows64' || '.tmp/native-chromium-runtime/linux64' }}
+        run: corepack pnpm build:native-chromium-wrapper
       - name: Build cross-platform extension path tests
         run: cmake -S apps/native-chromium-host/tests/portable-paths -B .tmp/native-extension-path-tests
       - run: cmake --build .tmp/native-extension-path-tests --config Release
