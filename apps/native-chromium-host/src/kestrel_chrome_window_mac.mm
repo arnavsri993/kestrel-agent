@@ -2,7 +2,6 @@
 
 #import <Cocoa/Cocoa.h>
 
-#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <utility>
@@ -10,6 +9,7 @@
 #include "include/cef_request_context.h"
 #include "include/cef_task.h"
 #include "include/views/cef_browser_view.h"
+#include "kestrel_native_window_layout.h"
 #include "kestrel_native_run_loop_dispatch.h"
 
 struct KestrelChromeWindowContainer::State
@@ -42,27 +42,27 @@ struct KestrelChromeWindowContainer::State
       }
     }
 
-    const CGFloat x = std::clamp<CGFloat>(browser_bounds.x, 0,
-                                        available.size.width);
-    const CGFloat top = std::clamp<CGFloat>(browser_bounds.y, 0,
-                                          available.size.height);
-    const CGFloat width = std::clamp<CGFloat>(
-        browser_bounds.width, 0, available.size.width - x);
-    const CGFloat height = std::clamp<CGFloat>(
-        browser_bounds.height, 0, available.size.height - top);
-    chrome_clip.hidden = !browser_visible || width <= 0 || height <= 0;
+    KestrelNativeBrowserViewport viewport{};
+    if (!kestrel_native_host_browser_viewport_bounds(
+            available.size.width, available.size.height, browser_bounds.x,
+            browser_bounds.y, browser_bounds.width, browser_bounds.height,
+            browser_visible ? 1 : 0, &viewport)) {
+      chrome_clip.hidden = YES;
+      return;
+    }
+    chrome_clip.hidden = viewport.visible == 0;
     if (chrome_clip.hidden) return;
 
     // Native Chromium compositor layers can extend beyond their NSView. Keep
     // them inside a separate layer-backed viewport so neither a stale frame
     // nor outer-window geometry can paint over Kestrel's agent/sidebar panes.
-    chrome_clip.frame = NSMakeRect(x, available.size.height - top - height,
-                                   width, height);
-    chrome_root.frame = NSMakeRect(0, 0, width, height);
+    chrome_clip.frame = NSMakeRect(viewport.x, viewport.y, viewport.width,
+                                   viewport.height);
+    chrome_root.frame = NSMakeRect(0, 0, viewport.width, viewport.height);
     // Chromium can apply outer-window geometry after Cocoa resizes this child.
     // Calling setFrameSize even when unchanged notifies BridgedContentView's
     // native host of the actual inset viewport, including Chrome's controls.
-    [chrome_root setFrameSize:NSMakeSize(width, height)];
+    [chrome_root setFrameSize:NSMakeSize(viewport.width, viewport.height)];
     [chrome_clip setNeedsDisplay:YES];
     [container setNeedsDisplay:YES];
   }

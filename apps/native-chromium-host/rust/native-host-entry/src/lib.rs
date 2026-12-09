@@ -7,6 +7,94 @@ pub const LAUNCH_MODE_LEGACY: u32 = 0;
 pub const LAUNCH_MODE_EXPLICIT_DESKTOP: u32 = 1;
 pub const LAUNCH_MODE_DEFAULT_SHELL: u32 = 2;
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeBrowserViewport {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub visible: c_int,
+}
+
+const _: () = assert!(std::mem::size_of::<NativeBrowserViewport>() == 40);
+const _: () = assert!(std::mem::offset_of!(NativeBrowserViewport, visible) == 32);
+
+fn calculate_browser_viewport(
+    container_width: f64,
+    container_height: f64,
+    requested_x: f64,
+    requested_top: f64,
+    requested_width: f64,
+    requested_height: f64,
+    requested_visible: c_int,
+) -> Option<NativeBrowserViewport> {
+    let inputs = [
+        container_width,
+        container_height,
+        requested_x,
+        requested_top,
+        requested_width,
+        requested_height,
+    ];
+    if inputs.iter().any(|value| !value.is_finite())
+        || container_width < 0.0
+        || container_height < 0.0
+    {
+        return None;
+    }
+
+    let x = requested_x.clamp(0.0, container_width);
+    let top = requested_top.clamp(0.0, container_height);
+    let width = requested_width.clamp(0.0, container_width - x);
+    let height = requested_height.clamp(0.0, container_height - top);
+    Some(NativeBrowserViewport {
+        x,
+        // Renderer bounds use a top-left origin. Native CEF child views use
+        // the bottom-left coordinate system exposed by AppKit and CEF Views.
+        y: container_height - top - height,
+        width,
+        height,
+        visible: i32::from(requested_visible != 0 && width > 0.0 && height > 0.0),
+    })
+}
+
+/// Calculate clipped native browser-view bounds from renderer DIPs.
+///
+/// # Safety
+/// `output` must point to writable storage for one `NativeBrowserViewport`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_browser_viewport_bounds(
+    container_width: f64,
+    container_height: f64,
+    requested_x: f64,
+    requested_top: f64,
+    requested_width: f64,
+    requested_height: f64,
+    requested_visible: c_int,
+    output: *mut NativeBrowserViewport,
+) -> c_int {
+    if output.is_null() {
+        return 0;
+    }
+    let Some(viewport) = calculate_browser_viewport(
+        container_width,
+        container_height,
+        requested_x,
+        requested_top,
+        requested_width,
+        requested_height,
+        requested_visible,
+    ) else {
+        // SAFETY: the caller guarantees writable output storage.
+        unsafe { *output = NativeBrowserViewport::default() };
+        return 0;
+    };
+    // SAFETY: the caller guarantees writable output storage.
+    unsafe { *output = viewport };
+    1
+}
+
 fn launch_mode_from_arguments(arguments: &[&[u8]]) -> u32 {
     let explicit_desktop = arguments
         .iter()
@@ -53,9 +141,9 @@ pub unsafe extern "C" fn kestrel_native_host_launch_mode(
     launch_mode_from_arguments(&arguments)
 }
 
-// Keep the C++ host on one Rust ABI surface. This crate owns launch-mode
-// selection and forwards lifecycle, policy, profile, and bridge calls to the
-// independently testable implementation crates.
+// Keep the C++ host on one Rust ABI surface. This crate owns launch-mode and
+// browser-viewport decisions and forwards lifecycle, policy, profile, and
+// bridge calls to the independently testable implementation crates.
 unsafe extern "C" {
     #[link_name = "kestrel_cef_execute_process"]
     fn cef_execute_process(
@@ -355,6 +443,117 @@ mod tests {
         assert_eq!(
             unsafe { kestrel_native_host_launch_mode(1, std::ptr::null_mut()) },
             LAUNCH_MODE_LEGACY
+        );
+    }
+
+    #[test]
+    fn browser_viewport_clips_renderer_bounds_and_converts_to_native_origin() {
+        let mut viewport = NativeBrowserViewport::default();
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    10.0,
+                    20.0,
+                    200.0,
+                    100.0,
+                    1,
+                    &mut viewport,
+                )
+            },
+            1
+        );
+        assert_eq!(
+            viewport,
+            NativeBrowserViewport {
+                x: 10.0,
+                y: 0.0,
+                width: 90.0,
+                height: 60.0,
+                visible: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn browser_viewport_hides_empty_or_disabled_surfaces() {
+        let mut viewport = NativeBrowserViewport::default();
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    100.0,
+                    0.0,
+                    20.0,
+                    20.0,
+                    1,
+                    &mut viewport,
+                )
+            },
+            1
+        );
+        assert_eq!(viewport.width, 0.0);
+        assert_eq!(viewport.visible, 0);
+
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    5.0,
+                    6.0,
+                    20.0,
+                    30.0,
+                    0,
+                    &mut viewport,
+                )
+            },
+            1
+        );
+        assert_eq!(viewport.visible, 0);
+    }
+
+    #[test]
+    fn browser_viewport_rejects_nonfinite_bounds_and_clears_output() {
+        let mut viewport = NativeBrowserViewport {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0,
+            visible: 1,
+        };
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    f64::NAN,
+                    0.0,
+                    20.0,
+                    20.0,
+                    1,
+                    &mut viewport,
+                )
+            },
+            0
+        );
+        assert_eq!(viewport, NativeBrowserViewport::default());
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    0.0,
+                    0.0,
+                    20.0,
+                    20.0,
+                    1,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
         );
     }
 

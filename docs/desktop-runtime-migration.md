@@ -152,6 +152,13 @@ callbacks for global window state, extension-surface layout and native
 `NSWindow` diagnostics. This narrows platform glue but does not add Windows or
 Linux app support.
 
+The shared Rust host entry now computes the clipped browser viewport from
+renderer DIPs, rejects non-finite geometry, and converts the renderer's
+top-left origin to the native bottom-left origin. AppKit applies that returned
+frame to its clipped views. Rust tests cover clipping, hidden/empty bounds, and
+invalid inputs; the C header asserts the shared FFI layout. This makes the
+geometry policy portable, while each OS still needs its own CEF window host.
+
 Use the native lane directly during development:
 
 ```sh
