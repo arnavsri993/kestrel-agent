@@ -60,6 +60,7 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_chromium_app.h"
 #include "kestrel_cef_lifecycle.h"
 #include "kestrel_chromium_desktop.h"
+#include "kestrel_native_bridge_policy.h"
 #include "kestrel_durable_browser_library.h"
 #include "kestrel_extension_workbench.h"
 #include "kestrel_native_credentials.h"
@@ -1254,8 +1255,14 @@ class KestrelBridgeQueryHandler final
       const CefString& request,
       bool persistent,
       CefRefPtr<CefMessageRouterBrowserSide::Callback> callback) override {
-    if (!frame || !frame->IsMain() ||
-        frame->GetURL().ToString() != allowed_shell_url_) {
+    const std::string document_url =
+        frame ? frame->GetURL().ToString() : std::string();
+    if (kestrel_native_bridge_document_allowed(
+            frame && frame->IsMain() ? 1 : 0,
+            reinterpret_cast<const uint8_t*>(document_url.data()),
+            document_url.size(),
+            reinterpret_cast<const uint8_t*>(allowed_shell_url_.data()),
+            allowed_shell_url_.size()) != 1) {
       callback->Failure(403, "Kestrel native bridge rejects this document.");
       return true;
     }
@@ -1278,7 +1285,10 @@ class KestrelBridgeQueryHandler final
     const std::string kind = value->GetString("kind").ToString();
     if (kind == "subscribe") {
       const std::string channel = value->GetString("channel").ToString();
-      if (!persistent || !is_allowed_channel(channel)) {
+      if (!persistent ||
+          kestrel_native_bridge_channel_allowed(
+              reinterpret_cast<const uint8_t*>(channel.data()),
+              channel.size()) != 1) {
         callback->Failure(400, "Kestrel native bridge subscription was invalid.");
         return true;
       }
@@ -1355,16 +1365,6 @@ class KestrelBridgeQueryHandler final
     std::string channel;
     CefRefPtr<CefMessageRouterBrowserSide::Callback> callback;
   };
-
-  static bool is_allowed_channel(const std::string& channel) {
-    return channel == "browser-event" || channel == "window-focus" ||
-           channel == "password-prompt" || channel == "payment-prompt" ||
-           channel == "browser-command" || channel == "deep-link" ||
-           channel == "external-intake" || channel == "snapshot" ||
-           channel == "pet-status" || channel == "pet-activity" ||
-           channel == "runtime-event" || channel == "agent-stream" ||
-           channel == "local-runtime-progress";
-  }
 
   std::string allowed_shell_url_;
   HostRequestDispatcher host_request_dispatcher_;

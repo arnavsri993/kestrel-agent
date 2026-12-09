@@ -347,6 +347,20 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
 		const rustCefLifecycle = join(rustCefLifecycleTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_chromium_cef_lifecycle.a");
 		if (!existsSync(rustCefLifecycle)) throw new Error("The Rust CEF lifecycle static library was not produced.");
+		const rustBridgePolicyTargetDir = join(temporaryRoot, "native-bridge-policy-target");
+		run(process.env.CARGO ?? "cargo", [
+			"build",
+			"--locked",
+			"--release",
+			"--target",
+			"aarch64-apple-darwin",
+			"--manifest-path",
+			join(nativeHostRoot, "rust", "bridge-policy", "Cargo.toml"),
+			"--target-dir",
+			rustBridgePolicyTargetDir,
+		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
+		const rustBridgePolicy = join(rustBridgePolicyTargetDir, "aarch64-apple-darwin", "release", "libkestrel_native_bridge_policy.a");
+		if (!existsSync(rustBridgePolicy)) throw new Error("The Rust native bridge policy static library was not produced.");
 		const rustProfileReservation = buildNativeProfileReservation({
 			targetDir: join(temporaryRoot, "native-profile-reservation-target"),
 		});
@@ -376,6 +390,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			rustUrlPolicy,
 			rustChromiumPolicy,
 			rustCefLifecycle,
+			rustBridgePolicy,
 			join(nativeHostRoot, "src", "kestrel_native_core_key_dispatch.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_profile_transfer.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_prepared_profiles.mm"),
