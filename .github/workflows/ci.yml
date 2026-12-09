@@ -226,6 +226,10 @@ jobs:
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/bridge-policy/Cargo.toml
       - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
+      - name: Build cross-platform extension path tests
+        run: cmake -S apps/native-chromium-host/tests/portable-paths -B .tmp/native-extension-path-tests
+      - run: cmake --build .tmp/native-extension-path-tests --config Release
+      - run: ctest --test-dir .tmp/native-extension-path-tests -C Release --output-on-failure
 
   rust-dependency-audit:
     name: Rust dependency audit

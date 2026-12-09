@@ -2,8 +2,8 @@
 #include "kestrel_native_chromium_startup_policy.h"
 #include "kestrel_cef_lifecycle.h"
 #include "kestrel_native_sandbox_policy.h"
+#include "kestrel_native_extension_paths.h"
 
-#include <fstream>
 #include <iostream>
 #include <cstring>
 #include <string>
@@ -22,11 +22,6 @@
 #undef WRAPPING_CEF_SHARED
 
 namespace {
-
-bool readable_manifest(const std::string& extension_path) {
-  std::ifstream manifest(extension_path + "/manifest.json");
-  return manifest.good();
-}
 
 // Controlled store written by ChromiumExtensionRuntime's file port. Keep this
 // format versioned and bounded; extension paths can contain JSON escapes.
@@ -56,10 +51,7 @@ std::vector<std::string> persisted_user_extension_paths(
     const std::string path = extension->GetString("path").ToString();
     // Chromium's startup switch is comma-separated. Never interpret a stored
     // path as an additional extension argument.
-    if (path.empty() || path.front() != '/' ||
-        path.find('\0') != std::string::npos ||
-        path.find(',') != std::string::npos) continue;
-    if (!readable_manifest(path)) continue;
+    if (!kestrel::native::HasReadableExtensionManifest(path)) continue;
     paths.push_back(path);
   }
   return paths;

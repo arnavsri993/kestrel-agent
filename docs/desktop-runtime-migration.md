@@ -152,6 +152,12 @@ callbacks for global window state, extension-surface layout and native
 `NSWindow` diagnostics. This narrows platform glue but does not add Windows or
 Linux app support.
 
+The shared persisted-extension path policy uses `std::filesystem` absolute-path
+validation and manifest lookup. It accepts Windows drive and UNC path forms
+alongside Unix paths. A small CMake test runs on Windows and Linux CI; it
+verifies this shared policy but does not establish a native CEF window host on
+either OS.
+
 The shared Rust host entry computes the clipped browser viewport from renderer
 DIPs, rejects non-finite geometry, and converts its top-left renderer bounds to
 the target's native origin. Rust selects bottom-left coordinates on AppKit and
