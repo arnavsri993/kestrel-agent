@@ -245,13 +245,22 @@ The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists
 Linux, macOS, and Windows on both x86_64 and ARM64. The latest upstream release
 observed on 2026-12-09 is `158.1.0+158.0.7`, published December 6; it matches
-the refreshed standard CEF `158.0.7` / Chromium `158.0.8127.108` pin. An
-earlier isolated build of the upstream `cefsimple` example completed on Apple
-Silicon against CEF 156. It has not been repeated against CEF 158. That example
-verifies bindings and build tools only: the repository still has no full Rust
-Kestrel host, and no Kestrel renderer, bridge, profile, or feature path was
-exercised. A full Rust CEF build requires the standard package with its CMake
-sources.
+the refreshed standard CEF `158.0.7` / Chromium `158.0.8127.108` pin. The
+upstream `cefsimple` release binary built on this Cloud machine's Debian
+GNU/Linux 13 x86_64 environment against the full standard CEF archive whose
+SHA-256 is pinned in `scripts/prepare-native-chromium-runtime.mjs`. Its ELF
+SHA-256 is
+`4d7b03d4d5f9066dc66baecdbbcc87b039c0597843ea0670ac00fdc07797b515`.
+`ldd` resolves `libcef.so`, X11, ALSA, and the remaining linked system
+dependencies when pointed at the staged CEF runtime. It was not launched
+because this Cloud runner has no X server. The upstream sample was previously
+built on Apple Silicon against CEF 156; this isolated sample evaluation did not
+repeat that build with CEF 158. Separately, PR #872's Apple Silicon CI built and
+ran a disposable Kestrel package using the CEF 158 runtime. These sample builds
+verify bindings and build tools only: the repository still has no full Rust
+Kestrel host, and no Linux Kestrel renderer, bridge, profile, or feature path
+was exercised. A full Rust CEF build requires the standard package with its
+CMake sources.
 
 The custom local-vault CEF and Chromium patches are pinned to the 158 source
 commits in `apps/native-chromium-host/cef-patches/manifest.json`. Their bounded

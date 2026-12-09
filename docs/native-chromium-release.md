@@ -5544,32 +5544,95 @@ run must rerun the native renderer/Core and both autofill checks.
 
 Google promoted Chrome 159.0.8154.58 to Stable on 2026-12-08; its release note
 reports 273 security fixes. Public CEF stable packages are at Chromium
-158.0.8127.108, one milestone behind Chrome Stable. The pinned version has no
-per-advisory map to those 273 fixes, and the custom vault-enabled CEF framework
-has not been rebuilt or runtime-tested at 158. The native candidate remains
-unverified for release. No installed app, encrypted profile, credential, or
-provider login was changed.
+158.0.8127.108, one milestone behind Chrome Stable. The official CEF index
+checked on 2026-12-09 contained no Chromium 159 standard archive for macOS
+arm64, Windows x64, or Linux x64. The pinned version has no per-advisory map to
+those 273 fixes, and the custom vault-enabled CEF framework has not been rebuilt
+or runtime-tested at 158. The native candidate remains unverified for release.
+No installed app, encrypted profile, credential, or provider login was changed.
 
 ## Electron comparison baseline — 2026-12-09
 
-CI run `48382396696` completed the same 50-workflow deterministic browser-agent
-benchmark on its Ubuntu 24.04 x64 and Windows 2022 x64 runners. Both runs used
-Electron `43.8.1` in development mode, not packaged apps. Each verified all 47
-expected completions and all 3 safe stops; the approval boundary blocked all
-3 unapproved attempts without mutation.
+CI run `48388298666` repeated the same 50-workflow deterministic browser-agent
+benchmark on Ubuntu 24.04 x64, Windows 2022 x64, and macOS 15 arm64. Linux and
+Windows used Electron `43.8.1` in development mode; macOS ran both development
+and packaged Electron `43.8.1`. Each track verified all 47 expected
+completions and all 3 safe stops; the approval boundary blocked all 3
+unapproved attempts without mutation. These scripted tracks do not call a
+model or exercise real authenticated accounts.
 
 | Runner | First window | First usable tab | Process-tree memory at first window | At first usable tab | At benchmark completion |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ubuntu 24.04 x64 | 1,702 ms | 2,373 ms | 942.0 MiB | 1,220.0 MiB | 1,268.6 MiB |
-| Windows 2022 x64 | 1,696 ms | 3,614 ms | 534.3 MiB | 731.2 MiB | 736.5 MiB |
+| Ubuntu 24.04 x64 | 4,424 ms | 4,998 ms | 848.6 MiB | 1,095.0 MiB | 1,246.9 MiB |
+| Windows 2022 x64 | 1,786 ms | 4,265 ms | 536.2 MiB | 734.4 MiB | 666.7 MiB |
+| macOS 15 arm64, development | 2,507 ms | 3,372 ms | 505.1 MiB | 767.1 MiB | 1,360.5 MiB |
+| macOS 15 arm64, packaged | 1,662 ms | 3,063 ms | 541.8 MiB | 799.4 MiB | 1,260.5 MiB |
 
-Linux memory is summed POSIX RSS; Windows memory is summed process working set.
-Both can count shared pages more than once and should only be compared with a
-native candidate on the same OS and runner image. There is no native Windows or
-Linux Kestrel executable yet, so those comparisons remain outstanding. The
-benchmark reports are retained as workflow artifacts:
+Linux and macOS memory is summed POSIX RSS; Windows memory is summed process
+working set. These can count shared pages more than once and should only be
+compared with a native candidate on the same OS and runner image. There is no
+native Windows or Linux Kestrel executable yet, so those comparisons remain
+outstanding. The benchmark JSON reports are retained as workflow artifacts:
 
-- Ubuntu artifact SHA-256:
-  `2f77fa517787dcf1f3ff875d27cafaf9c37d821486d10f8e34527698f76dec5d`
-- Windows artifact SHA-256:
-  `1d41561379c0bf7f8ac1d5482a7de78eaf9f5d700dd0dee905aab4a14fddee57`
+- Ubuntu report SHA-256:
+  `2654a227705f97cc99878b7f70bc9a76fcd1bbd20da000aa92f36737b41ee73d`
+- Windows report SHA-256:
+  `7fee3ef17c9ac78dab25463cbf6b2f926b3c1fe69f8067601d594029121de6ad`
+- macOS development report SHA-256:
+  `79cab6a060f2e10bba0ceda685aee72cbbf43410b65492dcaa4ba08f574373cb`
+- macOS packaged report SHA-256:
+  `0ffce0bd2543947d0ae9c278f2debafbbd6d0a6f20749c7d6833a27c21883155`
+- macOS report artifact ZIP SHA-256:
+  `e0de205688e4d4aef5d74c9990b1b4606754eab68ab31573dabfd5c1a907e635`
+
+The macOS packaged benchmark measured the CI `release/mac-arm64/Kestrel.app`
+bundle (ASAR SHA-256
+`15ec9145de9ce695fa1a704e19419f90212d26fe1d04b676b1a8aa01d6b0709d`). The
+development build's `out` tree SHA-256 is
+`7926a20ea112f5eff47000a8b85ef687291aa3d9dd2b84e8f9b696e3c58362c7`. Neither
+benchmark launched or replaced the canonical `/Applications/Kestrel.app`.
+
+## First packaged native Agent Core milestone — 2026-12-09
+
+On PR #872 head `298ab0377efd3e4bbe6622f6495706a12d09e0d4`, CI run
+`48388298666` completed the Apple Silicon Core, website, and security job
+successfully. The native packaged candidate passed browser autofill, one
+approval-gated `browser.open-tab` action, and clean packaged Core/browser
+restart recovery. The same job's un-packaged native host checks passed renderer
+isolation, Store install/toggle/restart, reviewed history transfer, large Core
+transfers, and the remaining job checks. The approval receipt records one
+approval, creation and selection of the fixture tab, one fixture page request,
+and clean restart recovery. The disposable test-key profile used three
+launches and was removed after clean shutdown; this does not inspect or alter
+the canonical Mac installation or profile.
+
+The packaged app-bundle digest in
+`native-packaged-agent-evidence/receipt.json` is
+`276c58e1f871077c676e6f0b05fcf4f207d0370639f9a853f91ae7139c80f13b`; the main
+executable digest is
+`d121a45131dbc9d98ba9ce961019174d1d1190fba69f95dd5f71e29854d65cdc`. The
+workflow artifact `native-extension-compatibility-1` contains the package
+screenshots, including `native-packaged-agent-evidence/home.png`,
+`native-approved-action-waiting-approval.png`, and
+`native-approved-action-completed.png`. The downloaded artifact ZIP is
+2,851,629 bytes with SHA-256
+`75e3be411f0200c5660b071ba3867366338030e912b1db85c0ad9789a20b7ff3`.
+Visual review shows the New Tab start field, the open Agent pane, the approval
+request, and the completed fixture action in the dark theme.
+
+This native UI action used the deterministic loopback canary model, not a real
+configured provider. In that disposable profile, the packaged Readiness screen
+reported no configured model route and a nonresponsive Ollama probe; this is
+not evidence about the owner's existing provider logins. In the separate native
+live-extension smoke on the same head, Kestrel downloaded and installed Google
+Translate 2.0.18 from the Chrome Web Store, toggled it off and on, reloaded it,
+recovered it after restart, and removed it from the disposable profile. The
+receipt contains no update review or accepted update version, so Chrome Web
+Store update behavior remains unverified. The `Desktop and packaged arm64
+smoke` job also completed successfully, including packaged autofill, restart
+recovery, workflow reuse, layout, subscription safety, and packaged desktop
+smoke. This is the Electron package lane, not an installed native CEF product.
+The real-provider workflow, CWS update review, cross-OS native packages and
+installation, signing, upgrade, rollback, and canonical Mac acceptance remain
+outstanding. The first macOS Agent Core sidecar attempt in run `48388298666` was
+cancelled by hosted-runner capacity; its targeted rerun completed successfully.
