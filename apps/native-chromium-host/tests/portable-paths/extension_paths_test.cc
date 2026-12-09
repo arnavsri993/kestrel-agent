@@ -1,6 +1,22 @@
 #include "kestrel_native_extension_paths.h"
+#include "kestrel_native_window_layout.h"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
+
+namespace {
+
+static_assert(KESTREL_NATIVE_WINDOW_ORIGIN_TOP_LEFT == 0);
+static_assert(KESTREL_NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT == 1);
+
+std::string PathToUtf8(const std::filesystem::path& path) {
+  const std::u8string value = path.u8string();
+  return std::string(reinterpret_cast<const char*>(value.data()), value.size());
+}
+
+}  // namespace
 
 int main() {
 #if defined(_WIN32)
@@ -30,5 +46,40 @@ int main() {
       kestrel::native::HasReadableExtensionManifest("")) {
     return 1;
   }
+
+  std::error_code filesystem_error;
+  const std::string unique_name =
+      "kestrel-extension-path-test-" +
+      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+      "-\xE2\x98\x83";
+  const std::filesystem::path extension_directory =
+      std::filesystem::temp_directory_path() /
+      kestrel::native::ExtensionPathFromUtf8(unique_name);
+  if (!std::filesystem::create_directory(extension_directory, filesystem_error) ||
+      filesystem_error) {
+    return 2;
+  }
+
+  if (kestrel::native::HasReadableExtensionManifest(
+          PathToUtf8(extension_directory))) {
+    std::filesystem::remove_all(extension_directory, filesystem_error);
+    return 3;
+  }
+  {
+    std::ofstream manifest(extension_directory / "manifest.json",
+                           std::ios::binary);
+    manifest << "{\"manifest_version\":3}";
+    if (!manifest.good()) {
+      std::filesystem::remove_all(extension_directory, filesystem_error);
+      return 4;
+    }
+  }
+  if (!kestrel::native::HasReadableExtensionManifest(
+          PathToUtf8(extension_directory))) {
+    std::filesystem::remove_all(extension_directory, filesystem_error);
+    return 5;
+  }
+  std::filesystem::remove_all(extension_directory, filesystem_error);
+  if (filesystem_error) return 6;
   return 0;
 }

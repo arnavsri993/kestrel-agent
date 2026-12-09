@@ -154,9 +154,10 @@ Linux app support.
 
 The shared persisted-extension path policy uses `std::filesystem` absolute-path
 validation and manifest lookup. It accepts Windows drive and UNC path forms
-alongside Unix paths. A small CMake test runs on Windows and Linux CI; it
-verifies this shared policy but does not establish a native CEF window host on
-either OS.
+alongside Unix paths. A small CMake smoke on Windows and Linux checks these path
+forms, loads a manifest from a disposable UTF-8 directory, and compiles the
+shared viewport ABI header. These checks do not establish a native CEF window
+host on either OS.
 
 The shared Rust host entry computes the clipped browser viewport from renderer
 DIPs, rejects non-finite geometry, and converts its top-left renderer bounds to
