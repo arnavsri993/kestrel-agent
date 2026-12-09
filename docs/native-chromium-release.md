@@ -5490,16 +5490,26 @@ the existing Electron app.
 
 The previous native pin, CEF 156.0.15 / Chromium 156.0.8078.80, was behind the
 maintained CEF stable line. The official CEF build index lists
-`158.0.7+g8900448+chromium-158.0.8127.108` for macOS arm64, Windows x64, and
-Linux x64. The archive SHA-1 values matched that index. Their computed SHA-256
-pins are:
+`158.0.7+g8900448+chromium-158.0.8127.108` standard runtime archives for macOS
+arm64, Windows x64, and Linux x64. Each archive was downloaded from the
+official CEF CDN; its byte count and SHA-1 matched the official build index,
+and the SHA-256 was independently computed and pinned in
+`scripts/prepare-native-chromium-runtime.mjs`:
 
-- macOS arm64:
-  `45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647`
-- Windows x64:
-  `023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af`
-- Linux x64:
-  `c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085`
+- macOS arm64 standard runtime archive:
+  317,346,151 bytes; SHA-1 `2f7c88edad247ca465a96e1521fd48fdeb6ba677`;
+  SHA-256 `fbece39bc7360b686d7aad21acdc9af706884e4f3c856483618b3c7485280c10`
+- Windows x64 standard runtime archive:
+  371,287,712 bytes; SHA-1 `b6d85537648a55226a158301d9f9668d3fd027fc`;
+  SHA-256 `8053a019ecee15f7c0bb45bdd5d9a9b2176409fec18b47ce5679181f0ef92e53`
+- Linux x64 standard runtime archive:
+  709,070,088 bytes; SHA-1 `6ef6c7d51412da014ef3d1256ec4341ac23886b5`;
+  SHA-256 `aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da`
+
+These pins identify runtime archives only; Windows/Linux Kestrel hosts and
+installable packages are not implemented by this work yet. The different
+Windows/Linux minimal archive hashes in `scripts/test-native-cef-portability.mjs`
+are compile-test fixtures, not release runtime packages.
 
 The CEF and Chromium vault patches were rebased to CEF commit
 `89004482e7003e635a6178275ac8c294c1512103` and Chromium commit
@@ -5512,8 +5522,20 @@ for the additional macOS user-data-directory protection branch in
 Validation passed on Linux x64: pinned CEF shared app, bridge, and window
 delegates compiled; the upstream patch fixture and custom-CEF runtime tests
 passed 18 checks (1 macOS-only skip). CI now runs that upstream patch fixture
-on the packaged Mac job. Cross-platform CEF 158 compile and package results on
-native Windows and macOS runners are pending for this new head.
+on the packaged Mac job. On PR #872 head `040d378107f2f5a85b38548d832fc3c9f6954384`,
+CI run `48382396696` passed the CEF 158 component and Rust builds on native
+Windows x64 and Ubuntu x64 runners, including portable extension-path tests.
+The Windows, Ubuntu, and macOS Agent Core sidecar checks, Rust dependency audit,
+and CodeQL C/C++/JavaScript/TypeScript/Actions analyses also passed. These are
+component and service checks; they do not build or package a Kestrel app on
+Windows or Linux. The Apple Silicon `test:native-extensions` step then exposed
+an incorrect SHA-256 pin for the Mac standard CEF archive. Its SHA-1 matched
+the official CEF index; a fresh download computed SHA-256
+`fbece39bc7360b686d7aad21acdc9af706884e4f3c856483618b3c7485280c10`. The pin
+is corrected in the current worktree; the local archive-pinning regression
+tests pass. Linux `test:chromium-ui` passes all 329 tests. The Mac native
+renderer/Core and packaged-native checks have not rerun yet. The packaged
+arm64 smoke job from run `48382396696` is still queued for a macOS runner.
 
 Google promoted Chrome 159.0.8154.58 to Stable on 2026-12-08; its release note
 reports 273 security fixes. Public CEF stable packages are at Chromium
@@ -5522,3 +5544,27 @@ per-advisory map to those 273 fixes, and the custom vault-enabled CEF framework
 has not been rebuilt or runtime-tested at 158. The native candidate remains
 unverified for release. No installed app, encrypted profile, credential, or
 provider login was changed.
+
+## Electron comparison baseline — 2026-12-09
+
+CI run `48382396696` completed the same 50-workflow deterministic browser-agent
+benchmark on its Ubuntu 24.04 x64 and Windows 2022 x64 runners. Both runs used
+Electron `43.8.1` in development mode, not packaged apps. Each verified all 47
+expected completions and all 3 safe stops; the approval boundary blocked all
+3 unapproved attempts without mutation.
+
+| Runner | First window | First usable tab | Process-tree memory at first window | At first usable tab | At benchmark completion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ubuntu 24.04 x64 | 1,702 ms | 2,373 ms | 942.0 MiB | 1,220.0 MiB | 1,268.6 MiB |
+| Windows 2022 x64 | 1,696 ms | 3,614 ms | 534.3 MiB | 731.2 MiB | 736.5 MiB |
+
+Linux memory is summed POSIX RSS; Windows memory is summed process working set.
+Both can count shared pages more than once and should only be compared with a
+native candidate on the same OS and runner image. There is no native Windows or
+Linux Kestrel executable yet, so those comparisons remain outstanding. The
+benchmark reports are retained as workflow artifacts:
+
+- Ubuntu artifact SHA-256:
+  `2f77fa517787dcf1f3ff875d27cafaf9c37d821486d10f8e34527698f76dec5d`
+- Windows artifact SHA-256:
+  `1d41561379c0bf7f8ac1d5482a7de78eaf9f5d700dd0dee905aab4a14fddee57`

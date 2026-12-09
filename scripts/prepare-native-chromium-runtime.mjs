@@ -22,10 +22,30 @@ const temporaryRoot = join(root, ".tmp");
 // It prevents background registration traffic from older builds even when the
 // host requests Chromium's background-networking flags.
 export const CEF_VERSION = "158.0.7+g8900448+chromium-158.0.8127.108";
+export const CEF_STANDARD_ARCHIVE_PINS = Object.freeze({
+	macosarm64: Object.freeze({
+		archive: `cef_binary_${CEF_VERSION}_macosarm64.tar.bz2`,
+		size: 317346151,
+		vendorSha1: "2f7c88edad247ca465a96e1521fd48fdeb6ba677",
+		sha256: "fbece39bc7360b686d7aad21acdc9af706884e4f3c856483618b3c7485280c10",
+	}),
+	windows64: Object.freeze({
+		archive: `cef_binary_${CEF_VERSION}_windows64.tar.bz2`,
+		size: 371287712,
+		vendorSha1: "b6d85537648a55226a158301d9f9668d3fd027fc",
+		sha256: "8053a019ecee15f7c0bb45bdd5d9a9b2176409fec18b47ce5679181f0ef92e53",
+	}),
+	linux64: Object.freeze({
+		archive: `cef_binary_${CEF_VERSION}_linux64.tar.bz2`,
+		size: 709070088,
+		vendorSha1: "6ef6c7d51412da014ef3d1256ec4341ac23886b5",
+		sha256: "aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da",
+	}),
+});
 export const CEF_PLATFORM = "macosarm64";
-export const CEF_ARCHIVE = `cef_binary_${CEF_VERSION}_${CEF_PLATFORM}.tar.bz2`;
-export const CEF_SHA256 =
-	"45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647";
+export const CEF_ARCHIVE_PIN = CEF_STANDARD_ARCHIVE_PINS[CEF_PLATFORM];
+export const CEF_ARCHIVE = CEF_ARCHIVE_PIN.archive;
+export const CEF_SHA256 = CEF_ARCHIVE_PIN.sha256;
 export const CEF_URL = `https://cef-builds.spotifycdn.com/${encodeURIComponent(
 	CEF_ARCHIVE,
 )}`;
