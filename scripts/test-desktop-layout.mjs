@@ -1518,9 +1518,16 @@ try {
 		"Closing the shortcuts dialog must return keyboard focus to the address bar.",
 	);
 	assert.equal(
-		await addressInput.evaluate((element) => element.matches(":focus-visible")),
+		await addressInput.evaluate((element) => {
+			const addressBar = element.closest(".browser-address");
+			return (
+				element.matches(":focus-visible") &&
+				addressBar &&
+				getComputedStyle(addressBar).boxShadow !== "none"
+			);
+		}),
 		true,
-		"Restored keyboard focus must retain a visible focus indication.",
+		"Restored keyboard focus must retain the visible address-bar focus ring.",
 	);
 	await clickAfterHitTest(
 		page,
