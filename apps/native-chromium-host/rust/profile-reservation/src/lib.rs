@@ -12,6 +12,13 @@ const ERROR_UNSAFE: c_int = 2;
 const ERROR_FAILED: c_int = 3;
 
 #[cfg(unix)]
+const MAX_PROFILE_PATH_BYTES: usize = 4096;
+#[cfg(windows)]
+const MAX_PROFILE_PATH_BYTES: usize = 32_760 * 4;
+#[cfg(not(any(unix, windows)))]
+const MAX_PROFILE_PATH_BYTES: usize = 32_760 * 4;
+
+#[cfg(unix)]
 mod platform {
     use super::{c_int, ERROR_BUSY, ERROR_FAILED, ERROR_UNSAFE};
     use sha2::{Digest, Sha256};
@@ -317,6 +324,10 @@ mod platform {
 
 /// Acquires a private profile fence and returns an opaque handle owned by the caller.
 /// The profile must already exist as an owner-only directory next to an owner-only parent.
+///
+/// # Safety
+/// When `path_length` is nonzero, `path` must point to that many readable bytes.
+/// When `error` is non-null, it must point to a writable `c_int`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kestrel_profile_reservation_acquire(
     path: *const c_uchar,
@@ -324,7 +335,7 @@ pub unsafe extern "C" fn kestrel_profile_reservation_acquire(
     error: *mut c_int,
 ) -> *mut c_void {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if path.is_null() || path_length == 0 {
+        if path.is_null() || path_length == 0 || path_length > MAX_PROFILE_PATH_BYTES {
             return Err(ERROR_UNSAFE);
         }
         let path = unsafe { std::slice::from_raw_parts(path, path_length) };
@@ -364,6 +375,26 @@ pub unsafe extern "C" fn kestrel_profile_reservation_is_current(handle: *const c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kestrel_profile_reservation_release(handle: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe { platform::release(handle) }));
+}
+
+#[cfg(test)]
+mod ffi_tests {
+    use super::{kestrel_profile_reservation_acquire, ERROR_UNSAFE, MAX_PROFILE_PATH_BYTES};
+
+    #[test]
+    fn ffi_rejects_oversized_paths_before_profile_resolution() {
+        let oversized_path = vec![b'x'; MAX_PROFILE_PATH_BYTES + 1];
+        let mut error = 0;
+        let handle = unsafe {
+            kestrel_profile_reservation_acquire(
+                oversized_path.as_ptr(),
+                oversized_path.len(),
+                &mut error,
+            )
+        };
+        assert!(handle.is_null());
+        assert_eq!(error, ERROR_UNSAFE);
+    }
 }
 
 #[cfg(all(test, unix))]
