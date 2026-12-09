@@ -25,6 +25,35 @@ function webContentsWith(
 }
 
 describe("bounded browser debugger input", () => {
+	it("keeps the default target operation deadline finite at ten seconds", async () => {
+		vi.useFakeTimers();
+		try {
+			const sendCommand = vi.fn(
+				() => new Promise<never>(() => undefined),
+			);
+			const running = targetPointFromBackendNode(
+				webContentsWith(sendCommand),
+				42,
+				false,
+				new AbortController().signal,
+			);
+			const rejection = expect(running).rejects.toThrow(
+				"Browser target operation timed out.",
+			);
+			const settled = vi.fn();
+			void running.then(settled, settled);
+
+			await vi.advanceTimersByTimeAsync(9_999);
+			expect(settled).not.toHaveBeenCalled();
+			expect(sendCommand).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1);
+			await rejection;
+			expect(settled).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("times out a stranded mouse press and still releases the button", async () => {
 		const sendCommand = vi.fn(
 			async (_method: string, params: Record<string, unknown>) => {
