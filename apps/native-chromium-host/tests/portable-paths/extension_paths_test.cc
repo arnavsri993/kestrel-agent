@@ -4,12 +4,18 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
 
 namespace {
 
 static_assert(KESTREL_NATIVE_WINDOW_ORIGIN_TOP_LEFT == 0);
 static_assert(KESTREL_NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT == 1);
+
+int Fail(int code, const char* message) {
+  std::cerr << "native extension path test failed: " << message << '\n';
+  return code;
+}
 
 std::string PathToUtf8(const std::filesystem::path& path) {
   const std::u8string value = path.u8string();
@@ -25,7 +31,7 @@ int main() {
       !kestrel::native::IsAbsoluteExtensionPath(
           "\\\\server\\share\\Kestrel\\Extensions\\verified") ||
       kestrel::native::IsAbsoluteExtensionPath("\\relative\\extension")) {
-    return 1;
+    return Fail(1, "absolute path policy");
   }
 #else
   if (!kestrel::native::IsAbsoluteExtensionPath(
@@ -57,13 +63,13 @@ int main() {
       kestrel::native::ExtensionPathFromUtf8(unique_name);
   if (!std::filesystem::create_directory(extension_directory, filesystem_error) ||
       filesystem_error) {
-    return 2;
+    return Fail(2, "create Unicode profile directory");
   }
 
   if (kestrel::native::HasReadableExtensionManifest(
           PathToUtf8(extension_directory))) {
     std::filesystem::remove_all(extension_directory, filesystem_error);
-    return 3;
+    return Fail(3, "manifest unexpectedly exists");
   }
   {
     std::ofstream manifest(extension_directory / "manifest.json",
@@ -71,13 +77,13 @@ int main() {
     manifest << "{\"manifest_version\":3}";
     if (!manifest.good()) {
       std::filesystem::remove_all(extension_directory, filesystem_error);
-      return 4;
+      return Fail(4, "write Unicode manifest");
     }
   }
   if (!kestrel::native::HasReadableExtensionManifest(
           PathToUtf8(extension_directory))) {
     std::filesystem::remove_all(extension_directory, filesystem_error);
-    return 5;
+    return Fail(5, "read Unicode manifest");
   }
 
   const std::filesystem::path extension_store =
@@ -90,29 +96,31 @@ int main() {
            "relative/profile")
            .empty()) {
     std::filesystem::remove_all(extension_directory, filesystem_error);
-    return 6;
+    return Fail(6, "construct persisted extension store path");
   }
   std::filesystem::create_directories(extension_store.parent_path(),
                                       filesystem_error);
   if (filesystem_error) {
     std::filesystem::remove_all(extension_directory, filesystem_error);
-    return 7;
+    return Fail(7, "create persisted extension store directory");
   }
   {
     std::ofstream store(extension_store, std::ios::binary);
     store << "{\"version\":1,\"extensions\":[]}";
     if (!store.good()) {
       std::filesystem::remove_all(extension_directory, filesystem_error);
-      return 8;
+      return Fail(8, "write persisted extension store");
     }
   }
   std::ifstream store_readback(extension_store,
                                std::ios::binary | std::ios::ate);
   if (!store_readback.good() || store_readback.tellg() <= 0) {
+    store_readback.close();
     std::filesystem::remove_all(extension_directory, filesystem_error);
-    return 9;
+    return Fail(9, "read persisted extension store");
   }
+  store_readback.close();
   std::filesystem::remove_all(extension_directory, filesystem_error);
-  if (filesystem_error) return 10;
+  if (filesystem_error) return Fail(10, "remove temporary profile directory");
   return 0;
 }
