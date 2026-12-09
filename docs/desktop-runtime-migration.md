@@ -132,6 +132,13 @@ The browser-side bridge query handler is kept in a CEF-only C++ translation
 unit, separate from the Objective-C++ window host. Its URL and subscription
 channel decisions still come from the Rust bridge-policy library.
 
+The production host now calls a shared Rust C ABI facade for CEF lifecycle,
+startup and sandbox policy, external URL checks, profile reservation, and
+privileged bridge checks. The implementation crates remain independently
+testable; the facade gives the C++ CEF adapter one host-facing Rust boundary.
+CEF callback objects and the macOS process/window integration are still C++ and
+Objective-C++, so this is an integration step rather than a Rust app entrypoint.
+
 The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations also
 live in a CEF-only C++ translation unit. The macOS Objective-C++ host supplies
 callbacks for global window state, extension-surface layout and native
@@ -202,6 +209,12 @@ implementation on Windows. The C++ adapter still owns CEF callback objects and
 converts `CefApp` to the C API; Objective-C++ still owns macOS windows and process
 integration. This moves more shared host behavior into Rust but does not yet
 replace the host process or complete the Electron retirement.
+
+The `native-host-entry` static library is built on macOS, Windows, and Linux.
+Its forwarding tests cover the single host-facing ABI, while the Mac package
+link verifies that the CEF host resolves that ABI against the existing policy
+and profile libraries. Windows/Linux still compile the Rust boundary only;
+they do not yet build a Kestrel window or installer.
 
 The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists

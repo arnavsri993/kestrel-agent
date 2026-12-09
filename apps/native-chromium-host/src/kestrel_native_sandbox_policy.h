@@ -8,11 +8,31 @@ static_assert(KESTREL_NATIVE_RELEASE_BUILD == 0 ||
                   KESTREL_NATIVE_RELEASE_BUILD == 1,
               "The native Chromium release policy must be 0 or 1.");
 
-extern "C" int kestrel_native_sandbox_override_allowed(int release_build);
-extern "C" int kestrel_native_sandbox_override_requested(
-    int release_build, int argc, char* argv[]);
-extern "C" int kestrel_native_filter_sandbox_arguments(
-    int release_build, int* argc, char* argv[]);
+extern "C" {
+#if defined(KESTREL_NATIVE_SHARED_RUST_ENTRY)
+int kestrel_native_host_sandbox_override_allowed(int release_build);
+int kestrel_native_host_sandbox_override_requested(int release_build,
+                                                   int argc,
+                                                   char* argv[]);
+int kestrel_native_host_filter_sandbox_arguments(int release_build,
+                                                 int* argc,
+                                                 char* argv[]);
+#define kestrel_native_sandbox_override_allowed \
+  kestrel_native_host_sandbox_override_allowed
+#define kestrel_native_sandbox_override_requested \
+  kestrel_native_host_sandbox_override_requested
+#define kestrel_native_filter_sandbox_arguments \
+  kestrel_native_host_filter_sandbox_arguments
+#else
+int kestrel_native_sandbox_override_allowed(int release_build);
+int kestrel_native_sandbox_override_requested(int release_build,
+                                              int argc,
+                                              char* argv[]);
+int kestrel_native_filter_sandbox_arguments(int release_build,
+                                            int* argc,
+                                            char* argv[]);
+#endif
+}
 
 namespace kestrel {
 

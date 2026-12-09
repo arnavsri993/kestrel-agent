@@ -21,12 +21,23 @@ enum KestrelNativeChromiumStartupPolicy : uint32_t {
   kAppendNoFirstRun = 1u << 13,
 };
 
-extern "C" uint32_t kestrel_native_chromium_startup_policy(
+extern "C" {
+#if defined(KESTREL_NATIVE_SHARED_RUST_ENTRY)
+uint32_t kestrel_native_host_chromium_startup_policy(
+#else
+uint32_t kestrel_native_chromium_startup_policy(
+#endif
     int browser_process,
     int extension_workbench,
     int user_extensions_enabled,
     int live_extensions_enabled,
     int live_extensions_switch_present,
     int desktop_ui_path_present);
+
+#if defined(KESTREL_NATIVE_SHARED_RUST_ENTRY)
+#define kestrel_native_chromium_startup_policy \
+  kestrel_native_host_chromium_startup_policy
+#endif
+}
 
 #endif  // KESTREL_NATIVE_CHROMIUM_STARTUP_POLICY_H_

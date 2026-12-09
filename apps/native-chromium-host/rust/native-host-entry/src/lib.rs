@@ -1,0 +1,460 @@
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use std::ffi::c_void;
+use std::os::raw::{c_char, c_int};
+
+// Keep the C++ host on one Rust ABI surface. The implementation crates remain
+// independently testable; this crate forwards the host's lifecycle, policy,
+// profile, and bridge calls to those libraries.
+unsafe extern "C" {
+    #[link_name = "kestrel_cef_execute_process"]
+    fn cef_execute_process(
+        args: *const c_void,
+        application: *mut c_void,
+        windows_sandbox_info: *mut c_void,
+    ) -> c_int;
+    #[link_name = "kestrel_cef_initialize"]
+    fn cef_initialize(
+        args: *const c_void,
+        settings: *const c_void,
+        application: *mut c_void,
+        windows_sandbox_info: *mut c_void,
+    ) -> c_int;
+    #[link_name = "kestrel_cef_get_exit_code"]
+    fn cef_get_exit_code() -> c_int;
+    #[link_name = "kestrel_cef_run_message_loop"]
+    fn cef_run_message_loop();
+    #[link_name = "kestrel_cef_quit_message_loop"]
+    fn cef_quit_message_loop();
+    #[link_name = "kestrel_cef_shutdown"]
+    fn cef_shutdown();
+
+    #[link_name = "kestrel_native_external_url_is_allowed"]
+    fn external_url_is_allowed(bytes: *const u8, length: usize) -> c_int;
+    #[link_name = "kestrel_native_chromium_startup_policy"]
+    fn chromium_startup_policy(
+        browser_process: c_int,
+        extension_workbench: c_int,
+        user_extensions_enabled: c_int,
+        live_extensions_enabled: c_int,
+        live_extensions_switch_present: c_int,
+        desktop_ui_path_present: c_int,
+    ) -> u32;
+    #[link_name = "kestrel_native_sandbox_override_allowed"]
+    fn sandbox_override_allowed(release_build: c_int) -> c_int;
+    #[link_name = "kestrel_native_sandbox_override_requested"]
+    fn sandbox_override_requested(
+        release_build: c_int,
+        argc: c_int,
+        argv: *mut *mut c_char,
+    ) -> c_int;
+    #[link_name = "kestrel_native_filter_sandbox_arguments"]
+    fn filter_sandbox_arguments(
+        release_build: c_int,
+        argc: *mut c_int,
+        argv: *mut *mut c_char,
+    ) -> c_int;
+
+    #[link_name = "kestrel_native_bridge_document_allowed"]
+    fn bridge_document_allowed(
+        is_main_frame: c_int,
+        document_url: *const u8,
+        document_url_length: usize,
+        trusted_shell_url: *const u8,
+        trusted_shell_url_length: usize,
+    ) -> c_int;
+    #[link_name = "kestrel_native_bridge_channel_allowed"]
+    fn bridge_channel_allowed(channel: *const u8, length: usize) -> c_int;
+
+    #[link_name = "kestrel_profile_reservation_acquire"]
+    fn profile_reservation_acquire(
+        path: *const u8,
+        path_length: usize,
+        error: *mut c_int,
+    ) -> *mut c_void;
+    #[link_name = "kestrel_profile_reservation_is_current"]
+    fn profile_reservation_is_current(handle: *const c_void) -> c_int;
+    #[link_name = "kestrel_profile_reservation_release"]
+    fn profile_reservation_release(handle: *mut c_void);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_cef_execute_process(
+    args: *const c_void,
+    application: *mut c_void,
+    windows_sandbox_info: *mut c_void,
+) -> c_int {
+    // SAFETY: the native CEF host owns these CEF pointers for the call.
+    unsafe { cef_execute_process(args, application, windows_sandbox_info) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_cef_initialize(
+    args: *const c_void,
+    settings: *const c_void,
+    application: *mut c_void,
+    windows_sandbox_info: *mut c_void,
+) -> c_int {
+    // SAFETY: the native CEF host owns these CEF pointers for the call.
+    unsafe { cef_initialize(args, settings, application, windows_sandbox_info) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_cef_get_exit_code() -> c_int {
+    // SAFETY: the lifecycle implementation permits this after initialization failure.
+    unsafe { cef_get_exit_code() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_cef_run_message_loop() {
+    // SAFETY: the lifecycle implementation enforces valid CEF state transitions.
+    unsafe { cef_run_message_loop() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_cef_quit_message_loop() {
+    // SAFETY: the lifecycle implementation enforces valid CEF state transitions.
+    unsafe { cef_quit_message_loop() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_cef_shutdown() {
+    // SAFETY: the lifecycle implementation enforces valid CEF state transitions.
+    unsafe { cef_shutdown() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_external_url_is_allowed(
+    bytes: *const u8,
+    length: usize,
+) -> c_int {
+    // SAFETY: the caller supplies a readable byte range or null with zero length.
+    unsafe { external_url_is_allowed(bytes, length) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_chromium_startup_policy(
+    browser_process: c_int,
+    extension_workbench: c_int,
+    user_extensions_enabled: c_int,
+    live_extensions_enabled: c_int,
+    live_extensions_switch_present: c_int,
+    desktop_ui_path_present: c_int,
+) -> u32 {
+    // SAFETY: the callee reads only these scalar policy inputs.
+    unsafe {
+        chromium_startup_policy(
+            browser_process,
+            extension_workbench,
+            user_extensions_enabled,
+            live_extensions_enabled,
+            live_extensions_switch_present,
+            desktop_ui_path_present,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_sandbox_override_allowed(
+    release_build: c_int,
+) -> c_int {
+    // SAFETY: the callee reads only this scalar build-mode input.
+    unsafe { sandbox_override_allowed(release_build) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_sandbox_override_requested(
+    release_build: c_int,
+    argc: c_int,
+    argv: *mut *mut c_char,
+) -> c_int {
+    // SAFETY: delegated contract requires argc readable null-terminated arguments.
+    unsafe { sandbox_override_requested(release_build, argc, argv) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_filter_sandbox_arguments(
+    release_build: c_int,
+    argc: *mut c_int,
+    argv: *mut *mut c_char,
+) -> c_int {
+    // SAFETY: delegated contract requires writable argc and argv entries.
+    unsafe { filter_sandbox_arguments(release_build, argc, argv) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_bridge_document_allowed(
+    is_main_frame: c_int,
+    document_url: *const u8,
+    document_url_length: usize,
+    trusted_shell_url: *const u8,
+    trusted_shell_url_length: usize,
+) -> c_int {
+    // SAFETY: the caller supplies both readable byte ranges or null with zero length.
+    unsafe {
+        bridge_document_allowed(
+            is_main_frame,
+            document_url,
+            document_url_length,
+            trusted_shell_url,
+            trusted_shell_url_length,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_bridge_channel_allowed(
+    channel: *const u8,
+    length: usize,
+) -> c_int {
+    // SAFETY: the caller supplies a readable byte range or null with zero length.
+    unsafe { bridge_channel_allowed(channel, length) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_profile_reservation_acquire(
+    path: *const u8,
+    path_length: usize,
+    error: *mut c_int,
+) -> *mut c_void {
+    // SAFETY: the profile implementation validates the byte range and error pointer.
+    unsafe { profile_reservation_acquire(path, path_length, error) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_profile_reservation_is_current(
+    handle: *const c_void,
+) -> c_int {
+    // SAFETY: the handle must have been returned by the acquire function.
+    unsafe { profile_reservation_is_current(handle) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_profile_reservation_release(
+    handle: *mut c_void,
+) {
+    // SAFETY: the handle must have been returned by the acquire function and not released.
+    unsafe { profile_reservation_release(handle) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static PROFILE_RELEASED: AtomicBool = AtomicBool::new(false);
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_execute_process(
+        _args: *const c_void,
+        _application: *mut c_void,
+        _windows_sandbox_info: *mut c_void,
+    ) -> c_int {
+        11
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_initialize(
+        _args: *const c_void,
+        _settings: *const c_void,
+        _application: *mut c_void,
+        _windows_sandbox_info: *mut c_void,
+    ) -> c_int {
+        12
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_get_exit_code() -> c_int {
+        13
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_run_message_loop() {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_quit_message_loop() {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_cef_shutdown() {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_external_url_is_allowed(
+        _bytes: *const u8,
+        length: usize,
+    ) -> c_int {
+        length as c_int
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_chromium_startup_policy(
+        browser_process: c_int,
+        extension_workbench: c_int,
+        user_extensions_enabled: c_int,
+        live_extensions_enabled: c_int,
+        live_extensions_switch_present: c_int,
+        desktop_ui_path_present: c_int,
+    ) -> u32 {
+        (browser_process
+            + extension_workbench
+            + user_extensions_enabled
+            + live_extensions_enabled
+            + live_extensions_switch_present
+            + desktop_ui_path_present) as u32
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_sandbox_override_allowed(release_build: c_int) -> c_int {
+        1 - release_build
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_sandbox_override_requested(
+        release_build: c_int,
+        argc: c_int,
+        _argv: *mut *mut c_char,
+    ) -> c_int {
+        release_build + argc
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_filter_sandbox_arguments(
+        release_build: c_int,
+        argc: *mut c_int,
+        _argv: *mut *mut c_char,
+    ) -> c_int {
+        if !argc.is_null() {
+            // SAFETY: the test supplies a live writable integer.
+            unsafe { *argc += release_build };
+            // SAFETY: the test supplies a live writable integer.
+            unsafe { *argc }
+        } else {
+            0
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_bridge_document_allowed(
+        is_main_frame: c_int,
+        _document_url: *const u8,
+        document_url_length: usize,
+        _trusted_shell_url: *const u8,
+        trusted_shell_url_length: usize,
+    ) -> c_int {
+        is_main_frame + document_url_length as c_int + trusted_shell_url_length as c_int
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_native_bridge_channel_allowed(
+        _channel: *const u8,
+        length: usize,
+    ) -> c_int {
+        length as c_int
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_profile_reservation_acquire(
+        path: *const u8,
+        _path_length: usize,
+        error: *mut c_int,
+    ) -> *mut c_void {
+        if !error.is_null() {
+            // SAFETY: the test supplies a live writable integer.
+            unsafe { *error = 23 };
+        }
+        path as *mut u8 as *mut c_void
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_profile_reservation_is_current(handle: *const c_void) -> c_int {
+        if handle.is_null() { 0 } else { 1 }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn kestrel_profile_reservation_release(_handle: *mut c_void) {
+        PROFILE_RELEASED.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn lifecycle_calls_forward_through_the_shared_host_surface() {
+        assert_eq!(
+            unsafe { kestrel_native_host_cef_execute_process(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()) },
+            11
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_cef_initialize(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()) },
+            12
+        );
+        assert_eq!(kestrel_native_host_cef_get_exit_code(), 13);
+        kestrel_native_host_cef_run_message_loop();
+        kestrel_native_host_cef_quit_message_loop();
+        kestrel_native_host_cef_shutdown();
+    }
+
+    #[test]
+    fn policy_and_privileged_bridge_calls_forward_their_inputs() {
+        let url = b"https://kestrel.test/";
+        assert_eq!(
+            unsafe { kestrel_native_host_external_url_is_allowed(url.as_ptr(), url.len()) },
+            url.len() as c_int
+        );
+        assert_eq!(
+            kestrel_native_host_chromium_startup_policy(1, 2, 3, 4, 5, 6),
+            21
+        );
+        assert_eq!(kestrel_native_host_sandbox_override_allowed(0), 1);
+        let argument = b"--no-sandbox\0";
+        let mut argv = [
+            argument.as_ptr() as *mut c_char,
+            argument.as_ptr() as *mut c_char,
+            argument.as_ptr() as *mut c_char,
+            std::ptr::null_mut(),
+        ];
+        assert_eq!(
+            unsafe { kestrel_native_host_sandbox_override_requested(2, 3, argv.as_mut_ptr()) },
+            5
+        );
+        let mut argc = 1;
+        let mut filter_argv = [argument.as_ptr() as *mut c_char, std::ptr::null_mut()];
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_filter_sandbox_arguments(
+                    1,
+                    &mut argc,
+                    filter_argv.as_mut_ptr(),
+                )
+            },
+            2
+        );
+        assert_eq!(argc, 2);
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_bridge_document_allowed(
+                    1,
+                    b"doc".as_ptr(),
+                    b"doc".len(),
+                    b"shell".as_ptr(),
+                    b"shell".len(),
+                )
+            },
+            1 + 3 + 5
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_bridge_channel_allowed(b"browser-event".as_ptr(), 13) },
+            13
+        );
+    }
+
+    #[test]
+    fn profile_reservation_lifetime_forwards_through_the_shared_surface() {
+        PROFILE_RELEASED.store(false, Ordering::Release);
+        let mut error = 0;
+        let path = b"/p";
+        let handle = unsafe {
+            kestrel_native_host_profile_reservation_acquire(path.as_ptr(), path.len(), &mut error)
+        };
+        assert_eq!(error, 23);
+        assert_eq!(unsafe { kestrel_native_host_profile_reservation_is_current(handle) }, 1);
+        unsafe { kestrel_native_host_profile_reservation_release(handle) };
+        assert!(PROFILE_RELEASED.load(Ordering::Acquire));
+    }
+}

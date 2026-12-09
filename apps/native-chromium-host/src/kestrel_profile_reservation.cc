@@ -4,11 +4,26 @@
 #include <memory>
 
 extern "C" {
+#if defined(KESTREL_NATIVE_SHARED_RUST_ENTRY)
+void* kestrel_native_host_profile_reservation_acquire(
+    const unsigned char* path,
+    size_t path_length,
+    int* error);
+int kestrel_native_host_profile_reservation_is_current(const void* handle);
+void kestrel_native_host_profile_reservation_release(void* handle);
+#define kestrel_profile_reservation_acquire \
+  kestrel_native_host_profile_reservation_acquire
+#define kestrel_profile_reservation_is_current \
+  kestrel_native_host_profile_reservation_is_current
+#define kestrel_profile_reservation_release \
+  kestrel_native_host_profile_reservation_release
+#else
 void* kestrel_profile_reservation_acquire(const unsigned char* path,
                                          size_t path_length,
                                          int* error);
 int kestrel_profile_reservation_is_current(const void* handle);
 void kestrel_profile_reservation_release(void* handle);
+#endif
 }
 
 namespace kestrel {

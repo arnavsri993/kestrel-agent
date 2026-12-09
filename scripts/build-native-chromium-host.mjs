@@ -256,6 +256,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		const compileFlags = [
 			"-std=c++20",
 			"-stdlib=libc++",
+			"-DKESTREL_NATIVE_SHARED_RUST_ENTRY=1",
 			nativeChromiumBuildModeCompileFlag(releaseBuild),
 			nativeChromiumBrowserFrameCompileFlag(Boolean(vaultRuntimeEvidence)),
 			// The distributed CEF framework and the CEF C++ wrapper are release
@@ -364,6 +365,26 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		const rustProfileReservation = buildNativeProfileReservation({
 			targetDir: join(temporaryRoot, "native-profile-reservation-target"),
 		});
+		const rustNativeHostEntryTargetDir = join(temporaryRoot, "native-host-entry-target");
+		run(process.env.CARGO ?? "cargo", [
+			"build",
+			"--locked",
+			"--release",
+			"--target",
+			"aarch64-apple-darwin",
+			"--manifest-path",
+			join(nativeHostRoot, "rust", "native-host-entry", "Cargo.toml"),
+			"--target-dir",
+			rustNativeHostEntryTargetDir,
+		], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } });
+		const rustNativeHostEntry = join(
+			rustNativeHostEntryTargetDir,
+			"aarch64-apple-darwin",
+			"release",
+			"libkestrel_native_host_entry.a",
+		);
+		if (!existsSync(rustNativeHostEntry))
+			throw new Error("The Rust native host entry static library was not produced.");
 		await buildNativeVaultTools({ macos: join(paths.app, "Contents/MacOS"), cryptoObject: vaultCrypto, identity: signingIdentity });
 		run(compiler, [
 			...compileFlags,
@@ -389,6 +410,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(nativeHostRoot, "src", "kestrel_browser_local_vault.mm"),
 			join(nativeHostRoot, "src", "kestrel_local_vault_crypto_process.mm"),
 			vaultCrypto,
+			rustNativeHostEntry,
 			rustUrlPolicy,
 			rustChromiumPolicy,
 			rustCefLifecycle,
@@ -428,8 +450,12 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			join(nativeHostRoot, "src", "kestrel_chromium_app.cc"),
 			"-o",
 			helperExecutable,
+			rustNativeHostEntry,
+			rustUrlPolicy,
 			rustChromiumPolicy,
 			rustCefLifecycle,
+			rustBridgePolicy,
+			rustProfileReservation,
 			...linkFlags,
 		]);
 		await chmod(helperExecutable, 0o755);
