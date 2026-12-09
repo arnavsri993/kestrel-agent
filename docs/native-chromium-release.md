@@ -5535,7 +5535,12 @@ the official CEF index; a fresh download computed SHA-256
 is corrected in the current worktree; the local archive-pinning regression
 tests pass. Linux `test:chromium-ui` passes all 329 tests. The Mac native
 renderer/Core and packaged-native checks have not rerun yet. The packaged
-arm64 smoke job from run `48382396696` is still queued for a macOS runner.
+arm64 smoke job from run `48382396696` later failed in its pinned-source patch
+fixture after Chromium Gitiles returned HTTP 503; this happened before
+`test:desktop-autofill` or packaged autofill, so neither autofill result was
+produced. The fixture now retries bounded HTTPS fetches for transient errors;
+the full SHA-256-pinned upstream fixture passes locally on Linux. The next PR
+run must rerun the native renderer/Core and both autofill checks.
 
 Google promoted Chrome 159.0.8154.58 to Stable on 2026-12-08; its release note
 reports 273 security fixes. Public CEF stable packages are at Chromium

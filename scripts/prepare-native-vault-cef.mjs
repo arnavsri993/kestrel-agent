@@ -15,11 +15,18 @@ export const REQUIRED_CEF_SYMBOLS = Object.freeze({
   cef_kestrel_vault_configure: 'int(uint8_t*, size_t)',
 });
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export function pinnedSourceCurlArguments(url, { gitiles = false } = {}) {
+  const transferLimit = gitiles ? 334_000 : 250_000;
+  return ['--fail', '--silent', '--show-error', '--location', '--max-time', '10',
+    '--retry', '3', '--retry-all-errors', '--retry-delay', '1', '--retry-max-time', '20',
+    '--max-filesize', String(transferLimit), '--proto', '=https', '--proto-redir', '=https', url];
+}
+
 function downloadPinnedSource(url, { gitiles = false } = {}) {
   const transferLimit = gitiles ? 334_000 : 250_000;
-  const args = ['--fail', '--silent', '--show-error', '--location', '--max-time', '30',
-    '--max-filesize', String(transferLimit), '--proto', '=https', '--proto-redir', '=https', url];
-  const result = spawnSync('curl', args, { encoding: null, maxBuffer: transferLimit + 1, timeout: 31_000 });
+  const result = spawnSync('curl', pinnedSourceCurlArguments(url, { gitiles }), {
+    encoding: null, maxBuffer: transferLimit + 1, timeout: 32_000,
+  });
   if (result.error || result.status !== 0) {
     const detail = result.error?.message || result.stderr?.toString('utf8').trim() ||
       `exit ${result.status}`;
@@ -173,7 +180,8 @@ export function verifySourceTrees(sourceRoot, { requireGitPins = true } = {}) {
 }
 
 // Downloads only the manifest-pinned original files (<600 KB total),
-// into a disposable fixture. This never clones/checks out a full engine.
+// into a disposable fixture. Transient source-host errors get bounded retries;
+// this never clones/checks out a full engine.
 export async function verifyUpstreamPatchFixture({ cacheRoot = path.join(repositoryRoot, '.tmp') } = {}) {
   verifyPatchDigests();
   await mkdir(cacheRoot, { recursive: true });

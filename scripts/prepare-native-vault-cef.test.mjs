@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   manifest, requireVaultCefCapability, validateBuildEnvironment, validateCefBuildMetadata,
-  verifyPatchDigests, verifySourceTrees, verifyUpstreamPatchFixture,
+  pinnedSourceCurlArguments, verifyPatchDigests, verifySourceTrees, verifyUpstreamPatchFixture,
 } from './prepare-native-vault-cef.mjs';
 
 const supported = {
@@ -40,6 +40,17 @@ test('patch digests and exact Chromium/CEF commits are pinned', () => {
   assert.equal(manifest.pins.cef.commit, '89004482e7003e635a6178275ac8c294c1512103');
   assert.equal(manifest.pins.chromium.commit, '5ff9b21a37fbc784561076fb23670ae4694bb605');
   assert.equal(manifest.compiledOrRuntimeVerified, false);
+});
+
+test('pinned source fetches retry transient errors without relaxing source bounds', () => {
+  const gitiles = pinnedSourceCurlArguments('https://chromium.googlesource.com/source?format=TEXT', { gitiles: true });
+  assert.equal(gitiles[gitiles.indexOf('--retry') + 1], '3');
+  assert.ok(gitiles.includes('--retry-all-errors'));
+  assert.equal(gitiles[gitiles.indexOf('--retry-max-time') + 1], '20');
+  assert.equal(gitiles[gitiles.indexOf('--max-time') + 1], '10');
+  assert.equal(gitiles[gitiles.indexOf('--max-filesize') + 1], '334000');
+  assert.equal(gitiles[gitiles.indexOf('--proto') + 1], '=https');
+  assert.equal(gitiles[gitiles.indexOf('--proto-redir') + 1], '=https');
 });
 
 test('source metadata requires the real branch history and matching upstream version, not a pinned HEAD alone', () => {
@@ -89,4 +100,4 @@ test.skipIf(process.env.KESTREL_VERIFY_UPSTREAM_PATCHES !== '1')('patches apply 
   assert.equal(result.patchAppliesToPinnedUpstream, true);
   assert.ok(result.downloadedBytes > 0 && result.downloadedBytes < 600_000);
   assert.equal(result.compiledOrRuntimeVerified, false);
-}, 30_000);
+}, 240_000);
