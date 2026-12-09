@@ -176,6 +176,27 @@ jobs:
       - run: corepack pnpm test:editors
       - run: corepack pnpm test:security
 
+  agent-core-sidecar:
+    name: Agent Core sidecar (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Build and recover a disposable Agent Core sidecar
+        run: corepack pnpm test:agent-core-sidecar
+
   rust-native-chromium-components:
     name: Rust native Chromium components (${{ matrix.os }})
     strategy:

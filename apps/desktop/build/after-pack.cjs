@@ -10,15 +10,22 @@ const {
 } = require("node:fs");
 const { join } = require("node:path");
 const { auditPackagedMacApp } = require("../../../scripts/macos-architecture-audit.cjs");
-const { verifyAgentCoreSidecar } = require("./agent-core-sidecar.cjs");
+const { sidecarPaths, verifyAgentCoreSidecar } = require("./agent-core-sidecar.cjs");
 
 exports.default = async function architectureAudit(context) {
-	if (process.platform !== "darwin") return;
-	const appPath = join(
-		context.appOutDir,
-		`${context.packager.appInfo.productFilename}.app`,
-	);
-	installAgentCoreSidecar(appPath);
+	const targetPlatform = context.electronPlatformName ?? process.platform;
+	const isMacOS = targetPlatform === "darwin";
+	const appPath = isMacOS
+		? join(
+				context.appOutDir,
+				`${context.packager.appInfo.productFilename}.app`,
+			)
+		: context.appOutDir;
+	installAgentCoreSidecar(appPath, {
+		platform: targetPlatform,
+		arch: process.arch,
+	});
+	if (!isMacOS) return;
 	installAskKestrelService(appPath);
 	const configuredIdentity = context.packager?.platformSpecificBuildOptions?.identity;
 	const identity =
@@ -66,16 +73,16 @@ exports.default = async function architectureAudit(context) {
 	}
 };
 
-function installAgentCoreSidecar(appPath) {
+function installAgentCoreSidecar(appPath, runtimeTarget) {
 	const source = join(__dirname, "../../../.tmp/agent-core-sidecar");
-	const target = join(appPath, "Contents", "Resources", "agent-core");
+	const destination = sidecarPaths(appPath, runtimeTarget).root;
 	if (!existsSync(source))
 		throw new Error(
 			"Standalone Agent Core sidecar is missing. Run scripts/prepare-agent-core-sidecar.mjs before packaging.",
 		);
-	rmSync(target, { recursive: true, force: true });
-	cpSync(source, target, { recursive: true, dereference: true });
-	verifyAgentCoreSidecar(appPath);
+	rmSync(destination, { recursive: true, force: true });
+	cpSync(source, destination, { recursive: true, dereference: true });
+	verifyAgentCoreSidecar(appPath, runtimeTarget);
 }
 
 function copyDatabaseMigrations(appPath) {

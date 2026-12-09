@@ -14,7 +14,6 @@ import {
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { arch, platform } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,21 +42,40 @@ function hash(bytes) {
 	return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function downloadNodeArchive(cachePath) {
+async function downloadNodeArchive(cachePath, runtime) {
 	if (existsSync(cachePath)) {
 		const cached = await readFile(cachePath);
-		if (hash(cached) === sidecar.NODE_RUNTIME_SHA256) return;
+		if (hash(cached) === runtime.sha256) return;
 		await rm(cachePath, { force: true });
 	}
-	const response = await fetch(sidecar.NODE_RUNTIME_URL, { redirect: "error" });
-	if (!response.ok)
-		throw new Error(
-			`Could not download the pinned Node runtime (${response.status} ${response.statusText}).`,
-		);
-	const bytes = Buffer.from(await response.arrayBuffer());
-	if (hash(bytes) !== sidecar.NODE_RUNTIME_SHA256)
-		throw new Error("Downloaded Node runtime checksum did not match the pinned SHA-256.");
-	await writeFile(cachePath, bytes, { mode: 0o644 });
+	const downloadPath = `${cachePath}.download-${process.pid}`;
+	try {
+		execFileSync("curl", [
+			"--fail",
+			"--silent",
+			"--show-error",
+			"--location",
+			"--max-redirs",
+			"5",
+			"--proto",
+			"=https",
+			"--proto-redir",
+			"=https",
+			"--max-time",
+			"300",
+			"--output",
+			downloadPath,
+			runtime.url,
+		], { cwd: root, stdio: "inherit" });
+		const bytes = await readFile(downloadPath);
+		if (hash(bytes) !== runtime.sha256)
+			throw new Error("Downloaded Node runtime checksum did not match the pinned SHA-256.");
+		await rename(downloadPath, cachePath);
+		if (process.platform !== "win32") await chmod(cachePath, 0o644);
+	} catch (error) {
+		await rm(downloadPath, { force: true });
+		throw error;
+	}
 }
 
 function run(command, arguments_, options = {}) {
@@ -134,15 +152,15 @@ async function copyRuntimePackage({
 				copied,
 			});
 		} catch (error) {
-			// Optional packages for other operating systems are intentionally absent
-			// from an arm64 macOS runtime. Required dependencies must still fail.
+			// Optional packages for other targets may be absent from this native
+			// runner's installation. Required dependencies must still fail.
 			if (Object.hasOwn(manifest.optionalDependencies ?? {}, dependency)) continue;
 			throw error;
 		}
 	}
 }
 
-async function copyRuntimeDependencies(service) {
+async function copyRuntimeDependencies(service, runtime) {
 	const destinationModules = join(service, "node_modules");
 	const copied = new Set();
 	const corePackage = join(root, "apps", "core-service", "package.json");
@@ -153,20 +171,20 @@ async function copyRuntimeDependencies(service) {
 			destinationModules,
 			copied,
 		});
-	await retainAppleSiliconPrebuilds(service);
+	await retainNativePrebuild(service, runtime);
 }
 
-async function retainAppleSiliconPrebuilds(service) {
+async function retainNativePrebuild(service, runtime) {
 	const prebuilds = join(
 		service,
 		"node_modules",
 		"better-sqlite3",
 		"prebuilds",
 	);
-	const required = "darwin-arm64.node";
+	const required = runtime.prebuild;
 	if (!existsSync(join(prebuilds, required)))
 		throw new Error(
-			"better-sqlite3 did not provide the required Node darwin-arm64 prebuild.",
+			`better-sqlite3 did not provide the required Node ${runtime.target} prebuild (${required}).`,
 		);
 	for (const name of await readdir(prebuilds)) {
 		if (name !== required) await rm(join(prebuilds, name), { force: true });
@@ -174,8 +192,7 @@ async function retainAppleSiliconPrebuilds(service) {
 }
 
 async function prepare() {
-	if (platform() !== "darwin" || arch() !== "arm64")
-		throw new Error("The production Agent Core sidecar can only be prepared on Apple Silicon macOS.");
+	const runtime = sidecar.nodeRuntimeForTarget();
 	const requestedOutput = argumentValue("--output");
 	const output = resolve(
 		requestedOutput ?? join(temporaryRoot, "agent-core-sidecar"),
@@ -191,9 +208,9 @@ async function prepare() {
 		throw new Error("Standalone Agent Core build did not produce its service and protected transfer worker.");
 
 	const cacheDirectory = join(temporaryRoot, "agent-core-sidecar-cache");
-	const archivePath = join(cacheDirectory, sidecar.NODE_RUNTIME_ARCHIVE);
+	const archivePath = join(cacheDirectory, runtime.archive);
 	await mkdir(cacheDirectory, { recursive: true });
-	await downloadNodeArchive(archivePath);
+	await downloadNodeArchive(archivePath, runtime);
 
 	const staging = join(
 		temporaryRoot,
@@ -203,26 +220,29 @@ async function prepare() {
 	const service = join(staging, "service");
 	try {
 		await mkdir(archiveRoot, { recursive: true });
-		run("/usr/bin/tar", ["-xzf", archivePath, "-C", archiveRoot]);
-		const nodeRoot = join(
-			archiveRoot,
-			`node-v${sidecar.NODE_RUNTIME_VERSION}-darwin-arm64`,
-		);
-		const nodeSource = join(nodeRoot, "bin", "node");
+		const extractionFlag = runtime.archiveFormat === "tar.gz"
+			? "-xzf"
+			: runtime.archiveFormat === "tar.xz"
+				? "-xJf"
+				: "-xf";
+		run("tar", [extractionFlag, archivePath, "-C", archiveRoot]);
+		const nodeRoot = join(archiveRoot, runtime.packageDirectory);
+		const nodeSource = join(nodeRoot, runtime.executablePath);
 		const licenseSource = join(nodeRoot, "LICENSE");
 		if (!existsSync(nodeSource) || !existsSync(licenseSource))
-			throw new Error("Pinned Node archive did not contain its executable and license.");
+			throw new Error(`Pinned Node ${runtime.target} archive did not contain its executable and license.`);
 
 		await mkdir(join(staging, "node", "bin"), { recursive: true });
-		await copyFile(nodeSource, join(staging, "node", "bin", "node"));
-		await chmod(join(staging, "node", "bin", "node"), 0o755);
+		const nodeDestination = join(staging, "node", "bin", runtime.executableName);
+		await copyFile(nodeSource, nodeDestination);
+		if (runtime.platform !== "win32") await chmod(nodeDestination, 0o755);
 		await copyFile(licenseSource, join(staging, "NODE_LICENSE"));
 		await copyDereferenced(coreOutput, service);
 
 		// The esbuild core deliberately leaves native modules external. Assemble a
 		// small, fully physical dependency tree from Node-compatible workspace
 		// modules, never electron-builder's Electron-ABI rebuild output.
-		await copyRuntimeDependencies(service);
+		await copyRuntimeDependencies(service, runtime);
 		await rm(archiveRoot, { recursive: true, force: true });
 		await writeFile(
 			join(staging, "runtime-manifest.json"),
@@ -230,10 +250,11 @@ async function prepare() {
 				{
 					format: 1,
 					node: {
-						version: sidecar.NODE_RUNTIME_VERSION,
-						archive: sidecar.NODE_RUNTIME_ARCHIVE,
-						sha256: sidecar.NODE_RUNTIME_SHA256,
-						source: sidecar.NODE_RUNTIME_URL,
+						version: runtime.version,
+						target: runtime.target,
+						archive: runtime.archive,
+						sha256: runtime.sha256,
+						source: runtime.url,
 					},
 					service: { entry: "service/index.js", protectedCoreTransfer: "service/host-profile-file-transfer.js", protectedProjectTransfer: "service/host-profile-project-transfer.js" },
 				},
@@ -242,7 +263,7 @@ async function prepare() {
 			)}\n`,
 		);
 		sidecar.assertNoSymlinks(staging);
-		sidecar.assertStandaloneNode(join(staging, "node", "bin", "node"));
+		sidecar.assertStandaloneNode(nodeDestination, runtime);
 		await rm(output, { recursive: true, force: true });
 		await rename(staging, output);
 		console.log(`Prepared standalone Agent Core sidecar at ${output}.`);

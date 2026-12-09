@@ -18,11 +18,17 @@ export interface PackagedAgentCoreSidecar {
  */
 export function packagedAgentCoreSidecar(
 	resourcesPath: string | undefined = process.resourcesPath,
+	targetPlatform: NodeJS.Platform = process.platform,
 ): PackagedAgentCoreSidecar {
 	if (!resourcesPath)
 		throw new Error("Packaged Agent Core resources are unavailable.");
 	const root = join(resourcesPath, "agent-core");
-	const executable = join(root, "node", "bin", "node");
+	const executable = join(
+		root,
+		"node",
+		"bin",
+		targetPlatform === "win32" ? "node.exe" : "node",
+	);
 	const entryPath = join(root, "service", "index.js");
 	if (!existsSync(executable) || !existsSync(entryPath))
 		throw new Error(

@@ -38,13 +38,15 @@ a runtime from PATH or inherit the supervisor's environment implicitly.
 ## Packaged Agent Core sidecar
 
 `scripts/prepare-agent-core-sidecar.mjs` builds the Electron-free service,
-downloads one pinned and checksummed Node 22 Apple-Silicon distribution, and
-creates a symlink-free Node dependency tree. Native SQLite and Sharp artifacts
-are copied from the Node-compatible workspace installation, never from
-electron-builder's Electron-ABI rebuild output. The sidecar carries Node's
-license and a provenance manifest. Packaging refuses to continue if that tree
-is missing; post-sign verification runs the sidecar's Node executable and checks
-that it reports no Electron runtime.
+downloads a pinned and checksummed Node 22.23.2 distribution for Apple Silicon
+macOS, Windows x64, or Linux x64, and creates a symlink-free Node dependency
+tree. Native SQLite and Sharp artifacts are copied from the Node-compatible
+workspace installation, never from electron-builder's Electron-ABI rebuild
+output. The sidecar carries Node's license and a target-specific provenance
+manifest. Packaging refuses to continue if that tree is missing; verification
+runs the sidecar's Node executable and checks its version, platform, and
+architecture and that it reports no Electron runtime. macOS additionally checks
+the executable's signature and entitlements.
 
 Run the source-level sidecar smoke with:
 
@@ -54,9 +56,9 @@ corepack pnpm test:agent-core-sidecar
 
 It starts the actual bundled Node runtime and service with a disposable profile,
 requests a snapshot, kills the child, observes automatic recovery, and reads a
-second snapshot. The packaged restart-recovery smoke additionally asserts that
-the live Kestrel child command is the resource Node executable and service entry.
-Neither check opens or mutates a person's profile.
+second snapshot. CI builds and runs it on native macOS, Windows, and Ubuntu
+runners. The smoke asserts that the launched child command is the resource Node
+executable and service entry; it does not open or mutate a person's profile.
 
 ## Reproducible non-Electron proof
 

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const { fork, nodeProcess, state } = vi.hoisted(() => ({
 	fork: vi.fn(),
@@ -41,8 +42,8 @@ describe("desktop core host selection", () => {
 		expect(desktopCoreProcess()).toBe(child);
 		expect(fork).not.toHaveBeenCalled();
 		const [options] = nodeProcess.mock.calls[0]!;
-		expect(options.executable).toMatch(/agent-core\/node\/bin\/node$/);
-		expect(options.entryPath).toMatch(/agent-core\/service\/index\.js$/);
+		expect(options.executable.replaceAll("\\", "/")).toMatch(/agent-core\/node\/bin\/node$/);
+		expect(options.entryPath.replaceAll("\\", "/")).toMatch(/agent-core\/service\/index\.js$/);
 		expect(options.env.OPENAI_API_KEY).toBeUndefined();
 	});
 	it.each(["development", "explicit"])("uses the Node adapter for %s", (mode) => {
@@ -76,8 +77,12 @@ describe("desktop core host selection", () => {
 	});
 	it("uses the documented resource layout for packaged Agent Core", () => {
 		expect(packagedAgentCoreSidecar("/fixture/resources")).toEqual({
-			executable: "/fixture/resources/agent-core/node/bin/node",
-			entryPath: "/fixture/resources/agent-core/service/index.js",
+			executable: join("/fixture/resources", "agent-core", "node", "bin", "node"),
+			entryPath: join("/fixture/resources", "agent-core", "service", "index.js"),
+		});
+		expect(packagedAgentCoreSidecar("C:/fixture/resources", "win32")).toEqual({
+			executable: join("C:/fixture/resources", "agent-core", "node", "bin", "node.exe"),
+			entryPath: join("C:/fixture/resources", "agent-core", "service", "index.js"),
 		});
 	});
 });
