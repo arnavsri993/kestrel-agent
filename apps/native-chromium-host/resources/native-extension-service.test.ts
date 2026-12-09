@@ -75,8 +75,9 @@ function signedCrx3(
 	files: Record<string, string> = {
 		"manifest.json": '{"name":"Verified extension","version":"1.0.0"}',
 	},
+  keyPair = generateKeyPairSync("rsa", { modulusLength: 2048 }),
 ) {
-	const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+	const { privateKey, publicKey } = keyPair;
 	const publicDer = publicKey.export({ format: "der", type: "spki" }) as Buffer;
 	const id = extensionId(createHash("sha256").update(publicDer).digest().subarray(0, 16));
 	const idBytes = Buffer.from(id.match(/../g)!.map((pair) => Number.parseInt(pair.replace(/[a-p]/g, (letter) => (letter.charCodeAt(0) - 97).toString(16)), 16)));
@@ -100,7 +101,7 @@ function signedCrx3(
 	prefix.write("Cr24", 0, "utf8");
 	prefix.writeUInt32LE(3, 4);
 	prefix.writeUInt32LE(header.length, 8);
-	return { archive, crx: Buffer.concat([prefix, header, archive]), id, publicDer };
+	return { archive, crx: Buffer.concat([prefix, header, archive]), id, publicDer, privateKey, publicKey };
 }
 
 
@@ -193,6 +194,41 @@ describe("Node native extension service", () => {
     expect(await restarted.service.handle({ type: "browser-uninstall-extension", extensionId: fixture.id })).toEqual({ ok: true });
     expect(await restarted.service.handle({ type: "browser-list-extensions" })).toEqual({ ok: true, extensions: [] });
     expect(restarted.host.removeExtension).toHaveBeenCalledWith(fixture.id);
+  });
+
+  it("updates a reviewed signed Store package through the native service and restores its version after restart", async () => {
+    const { service, host, profileRoot, fetchMock } = setup();
+    await install(service);
+    const before = await service.handle({ type: "browser-list-extensions" });
+    if (!("extensions" in before) || !before.extensions[0]) throw new Error("Installed extension was not listed");
+    const installedAt = before.extensions[0].installedAt;
+    const updatedPackage = signedCrx3({
+      "manifest.json": JSON.stringify({ name: "Reviewed native extension", version: "1.1.0", manifest_version: 3 }),
+    }, { privateKey: fixture.privateKey, publicKey: fixture.publicKey });
+    expect(updatedPackage.id).toBe(fixture.id);
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(updatedPackage.crx)));
+
+    const review = await service.handle({ type: "browser-inspect-extension-url", urlOrId: fixture.id });
+    if (!("extensionInspection" in review) || !review.extensionInspection)
+      throw new Error("Updated Store package was not reviewed");
+    expect(review.extensionInspection).toMatchObject({ id: fixture.id, version: "1.1.0" });
+    const result = await service.handle({
+      type: "browser-install-extension-url",
+      inspectionId: review.extensionInspection.inspectionId,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      extension: { id: fixture.id, version: "1.1.0", enabled: true, installedAt },
+    });
+    expect(host.removeExtension).toHaveBeenCalledWith(fixture.id);
+    expect(host.loadExtension).toHaveBeenCalledTimes(2);
+
+    const restarted = setup(profileRoot);
+    expect(await restarted.service.initialize()).toMatchObject({
+      ok: true,
+      extensions: [{ id: fixture.id, version: "1.1.0", enabled: true }],
+    });
+    expect(restarted.host.loadExtension).toHaveBeenCalledOnce();
   });
 
   it("does not consider a pending startup load ready and reports swallowed restore failures", async () => {
