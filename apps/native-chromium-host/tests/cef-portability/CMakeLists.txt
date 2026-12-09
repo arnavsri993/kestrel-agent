@@ -14,7 +14,8 @@ add_library(kestrel_native_cef_portability OBJECT
 target_compile_features(kestrel_native_cef_portability PRIVATE cxx_std_20)
 target_compile_definitions(kestrel_native_cef_portability PRIVATE
   KESTREL_NATIVE_SHARED_RUST_ENTRY=1
-  KESTREL_NATIVE_RELEASE_BUILD=0)
+  KESTREL_NATIVE_RELEASE_BUILD=0
+  NOMINMAX)
 target_include_directories(kestrel_native_cef_portability PRIVATE
   "${CEF_ROOT}"
   "${NATIVE_HOST_SOURCE}")
