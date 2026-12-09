@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { candidateDigest } from "./native-retirement-evidence.mjs";
-import { installNativeBundleTransaction, rollbackNativeBundleTransaction, withNativeInstallLock } from "./native-install-transaction.mjs";
+import { installNativeBundleTransaction, nativeInstallGuardPort, rollbackNativeBundleTransaction, withNativeInstallLock } from "./native-install-transaction.mjs";
 
 const roots = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -195,11 +195,16 @@ it.each(["changed-target", "changed-backup", "malformed", "oversized", "public-j
 });
 it("conservatively refuses an unrelated local service on the deterministic guard port", async () => {
   const f = await fixture(), server = createServer(socket => socket.destroy());
-  const port = 49152 + (createHash("sha256").update(f.target).digest().readUInt16BE(0) % 16384);
+  const port = nativeInstallGuardPort(f.target);
   await new Promise((accept, reject) => { server.once("error", reject); server.listen({ port, host: "127.0.0.1", exclusive: true }, accept); });
   try { await expect(installNativeBundleTransaction(f.options)).rejects.toThrow(/guard unavailable.*another installer or local service/); }
   finally { await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept())); }
   expect(await candidateDigest(f.target)).toBe(f.previous);
+});
+it("keeps deterministic guard ports outside common ephemeral source-port ranges", async () => {
+  const f = await fixture();
+  expect(nativeInstallGuardPort(f.target)).toBeGreaterThanOrEqual(1024);
+  expect(nativeInstallGuardPort(f.target)).toBeLessThan(32768);
 });
 it("rejects symlinked source, target, backup directory and ancestors", async () => {
   for (const kind of ["source", "target", "backup", "ancestor"]) {

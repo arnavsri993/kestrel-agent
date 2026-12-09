@@ -88,10 +88,18 @@ async function readPrivateJson(path, { metadataOnly = false } = {}) {
   } finally { await handle.close(); }
 }
 // Cooperative exclusion, not a security capability: an unrelated loopback service
-// or a hash collision also causes conservative refusal. The kernel releases it
-// after any process death, including death before a recovery journal exists.
+// or a hash collision also causes conservative refusal. Keep the listener below
+// common OS ephemeral-port ranges so outgoing connections are less likely to
+// block it. The kernel releases it after any process death, including death
+// before a recovery journal exists.
+export function nativeInstallGuardPort(target) {
+  const digest = createHash("sha256").update(target).digest();
+  const firstUserPort = 1024;
+  const firstCommonEphemeralPort = 32768;
+  return firstUserPort + digest.readUInt32BE(0) % (firstCommonEphemeralPort - firstUserPort);
+}
 async function acquireGuard(target) {
-  const port = 49152 + (createHash("sha256").update(target).digest().readUInt16BE(0) % 16384);
+  const port = nativeInstallGuardPort(target);
   const server = createServer({ pauseOnConnect: true }, socket => socket.destroy());
   server.maxConnections = 1;
   await new Promise((accept, reject) => {
