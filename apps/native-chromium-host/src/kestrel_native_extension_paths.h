@@ -17,6 +17,23 @@ inline std::filesystem::path ExtensionPathFromUtf8(const std::string& value) {
   return std::filesystem::path(encoded);
 }
 
+inline std::filesystem::path PersistedExtensionPathsFileFromUtf8(
+    const std::string& profile_root) {
+  if (profile_root.empty() || profile_root.size() > 32767 ||
+      profile_root.find('\0') != std::string::npos) {
+    return {};
+  }
+  try {
+    const std::filesystem::path profile_path =
+        ExtensionPathFromUtf8(profile_root);
+    if (!profile_path.is_absolute()) return {};
+    return profile_path / "browser-extensions" /
+           "chromium-load-paths.json";
+  } catch (const std::filesystem::filesystem_error&) {
+    return {};
+  }
+}
+
 inline bool IsAbsoluteExtensionPath(const std::string& value) {
   if (value.empty() || value.size() > 4096 ||
       value.find('\0') != std::string::npos ||

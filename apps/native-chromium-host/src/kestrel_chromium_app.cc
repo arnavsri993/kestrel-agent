@@ -6,6 +6,7 @@
 
 #include <iostream>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,9 +28,9 @@ namespace {
 // format versioned and bounded; extension paths can contain JSON escapes.
 std::vector<std::string> persisted_user_extension_paths(
     const std::string& profile_root) {
-  if (profile_root.empty()) return {};
-  const std::string store_path =
-      profile_root + "/browser-extensions/chromium-load-paths.json";
+  const std::filesystem::path store_path =
+      kestrel::native::PersistedExtensionPathsFileFromUtf8(profile_root);
+  if (store_path.empty()) return {};
   std::ifstream input(store_path, std::ios::binary | std::ios::ate);
   if (!input) return {};
   if (input.tellg() < 0 || input.tellg() > 1024 * 1024) return {};

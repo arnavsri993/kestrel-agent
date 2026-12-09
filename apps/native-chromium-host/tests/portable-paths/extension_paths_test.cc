@@ -79,7 +79,40 @@ int main() {
     std::filesystem::remove_all(extension_directory, filesystem_error);
     return 5;
   }
+
+  const std::filesystem::path extension_store =
+      kestrel::native::PersistedExtensionPathsFileFromUtf8(
+          PathToUtf8(extension_directory));
+  if (extension_store.empty() || !extension_store.is_absolute() ||
+      extension_store.filename() != "chromium-load-paths.json" ||
+      extension_store.parent_path().filename() != "browser-extensions" ||
+      !kestrel::native::PersistedExtensionPathsFileFromUtf8(
+           "relative/profile")
+           .empty()) {
+    std::filesystem::remove_all(extension_directory, filesystem_error);
+    return 6;
+  }
+  std::filesystem::create_directories(extension_store.parent_path(),
+                                      filesystem_error);
+  if (filesystem_error) {
+    std::filesystem::remove_all(extension_directory, filesystem_error);
+    return 7;
+  }
+  {
+    std::ofstream store(extension_store, std::ios::binary);
+    store << "{\"version\":1,\"extensions\":[]}";
+    if (!store.good()) {
+      std::filesystem::remove_all(extension_directory, filesystem_error);
+      return 8;
+    }
+  }
+  std::ifstream store_readback(extension_store,
+                               std::ios::binary | std::ios::ate);
+  if (!store_readback.good() || store_readback.tellg() <= 0) {
+    std::filesystem::remove_all(extension_directory, filesystem_error);
+    return 9;
+  }
   std::filesystem::remove_all(extension_directory, filesystem_error);
-  if (filesystem_error) return 6;
+  if (filesystem_error) return 10;
   return 0;
 }
