@@ -1,16 +1,59 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { copyFile, cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildNativeChromiumHost } from "./build-native-chromium-host.mjs";
 
-const app = process.env.KESTREL_NATIVE_TEST_APP
-	? resolve(process.env.KESTREL_NATIVE_TEST_APP)
-	: await buildNativeChromiumHost();
-const resources = join(app, "Contents", "Resources");
-const node = join(resources, "agent-core", "node", "bin", "node");
-const relay = join(resources, "native-core-relay.mjs");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const nativeResources = join(root, "apps", "native-chromium-host", "resources");
+let resources;
+let node;
+let relay;
+let disposableResources;
+
+if (process.env.KESTREL_NATIVE_TEST_APP) {
+	const app = resolve(process.env.KESTREL_NATIVE_TEST_APP);
+	resources = join(app, "Contents", "Resources");
+	node = join(resources, "agent-core", "node", "bin", "node");
+	relay = join(resources, "native-core-relay.mjs");
+} else if (process.platform === "darwin" && process.arch === "arm64") {
+	const app = await buildNativeChromiumHost();
+	resources = join(app, "Contents", "Resources");
+	node = join(resources, "agent-core", "node", "bin", "node");
+	relay = join(resources, "native-core-relay.mjs");
+} else if (process.platform === "linux" && process.arch === "x64") {
+	// The relay and Core protocol do not depend on AppKit or CEF. Build the same
+	// pinned Linux Agent Core sidecar used by packaging, then exercise the source
+	// relay in a disposable resource tree so Linux CI covers this native boundary.
+	disposableResources = join(root, ".tmp", `native-core-relay-${process.pid}`);
+	const sidecar = join(disposableResources, "agent-core-sidecar");
+	resources = join(disposableResources, "resources");
+	await mkdir(resources, { recursive: true });
+	execFileSync(process.execPath, [
+		join(root, "scripts", "prepare-agent-core-sidecar.mjs"),
+		"--output",
+		sidecar,
+	], { cwd: root, stdio: "inherit" });
+	await cp(join(sidecar, "service"), join(resources, "agent-core", "service"), {
+		recursive: true,
+		dereference: true,
+	});
+	for (const file of [
+		"native-core-profile.mjs",
+		"native-core-relay.mjs",
+	]) {
+		await copyFile(join(nativeResources, file), join(resources, file));
+	}
+	node = join(sidecar, "node", "bin", "node");
+	relay = join(resources, "native-core-relay.mjs");
+} else {
+	throw new Error(
+		"Native Chromium Core relay smoke needs a packaged host, Apple Silicon macOS, or Linux x64.",
+	);
+}
+
 const profile = await realpath(await mkdtemp(join(tmpdir(), "kestrel-native-core-relay-")));
 let child;
 let output = "";
@@ -117,4 +160,5 @@ try {
 } finally {
 	if (child && child.exitCode === null) child.kill("SIGTERM");
 	await rm(profile, { recursive: true, force: true });
+	if (disposableResources) await rm(disposableResources, { recursive: true, force: true });
 }
