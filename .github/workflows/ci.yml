@@ -204,6 +204,9 @@ jobs:
       - name: Verify native Core relay on Linux
         if: runner.os == 'Linux'
         run: corepack pnpm test:native-chromium-core-relay
+      - name: Verify native Core restart and crash recovery on Linux
+        if: runner.os == 'Linux'
+        run: corepack pnpm test:native-core-durability
 
   rust-native-chromium-components:
     name: Rust native Chromium components (${{ matrix.os }})

@@ -1,17 +1,53 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { buildNativeChromiumHost } from "./build-native-chromium-host.mjs";
 
-const app = process.env.KESTREL_NATIVE_TEST_APP
-	? resolve(process.env.KESTREL_NATIVE_TEST_APP)
-	: await buildNativeChromiumHost();
-const resources = join(app, "Contents", "Resources");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const nativeResources = join(root, "apps", "native-chromium-host", "resources");
+let resources;
+let node;
+let disposableResources;
+
+if (process.env.KESTREL_NATIVE_TEST_APP) {
+	const app = resolve(process.env.KESTREL_NATIVE_TEST_APP);
+	resources = join(app, "Contents", "Resources");
+	node = join(resources, "agent-core", "node", "bin", "node");
+} else if (process.platform === "darwin" && process.arch === "arm64") {
+	const app = await buildNativeChromiumHost();
+	resources = join(app, "Contents", "Resources");
+	node = join(resources, "agent-core", "node", "bin", "node");
+} else if (process.platform === "linux" && process.arch === "x64") {
+	// Run the real native Core relay and encryption boundary without requiring a
+	// macOS app bundle. The only profile and broker key here are disposable tests.
+	disposableResources = join(root, ".tmp", `native-core-durability-${process.pid}`);
+	const sidecar = join(disposableResources, "agent-core-sidecar");
+	resources = join(disposableResources, "resources");
+	await mkdir(resources, { recursive: true });
+	execFileSync(process.execPath, [
+		join(root, "scripts", "prepare-agent-core-sidecar.mjs"),
+		"--output",
+		sidecar,
+	], { cwd: root, stdio: "inherit" });
+	await cp(join(sidecar, "service"), join(resources, "agent-core", "service"), {
+		recursive: true,
+		dereference: true,
+	});
+	for (const file of ["native-core-profile.mjs", "native-core-relay.mjs"])
+		await copyFile(join(nativeResources, file), join(resources, file));
+	node = join(sidecar, "node", "bin", "node");
+} else {
+	throw new Error(
+		"Native Core durability smoke needs a packaged host, Apple Silicon macOS, or Linux x64.",
+	);
+}
+const relay = join(resources, "native-core-relay.mjs");
 const profile = await realpath(await mkdtemp(join(tmpdir(), "kestrel-native-core-durability-")));
 const children = new Set();
 const ownedCorePids = new Set();
@@ -19,8 +55,8 @@ const ownedCorePids = new Set();
 const protectedKeyBase64 = randomBytes(32).toString("base64");
 
 function start() {
-	const child = spawn(join(resources, "agent-core", "node", "bin", "node"),
-		[join(resources, "native-core-relay.mjs"), "--profile-root", profile, "--durable-profile"],
+	const child = spawn(node,
+		[relay, "--profile-root", profile, "--durable-profile"],
 		{ stdio: ["pipe", "pipe", "pipe"] });
 	children.add(child);
 	const messages = [];
@@ -93,8 +129,11 @@ function start() {
 			for (const pid of corePids) {
 				let exited = false;
 				for (let attempt = 0; attempt < 100; attempt++) {
-					try { process.kill(pid, 0); } catch (error) {
-						if (error.code !== "ESRCH") throw error;
+					const probe = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
+						encoding: "utf8",
+					});
+					if (probe.error) throw probe.error;
+					if (probe.status !== 0 || /^[ZX]/u.test(probe.stdout.trim())) {
 						exited = true;
 						break;
 					}
@@ -137,4 +176,5 @@ try {
 	for (const child of children) child.kill("SIGTERM");
 	for (const pid of ownedCorePids) { try { process.kill(pid, "SIGTERM"); } catch { /* already exited */ } }
 	await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+	if (disposableResources) await rm(disposableResources, { recursive: true, force: true });
 }
