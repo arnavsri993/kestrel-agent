@@ -9,6 +9,17 @@ pub const LAUNCH_MODE_DEFAULT_SHELL: u32 = 2;
 pub const NATIVE_WINDOW_ORIGIN_TOP_LEFT: c_int = 0;
 pub const NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT: c_int = 1;
 
+/// Return the coordinate origin used by native child views on this target.
+/// AppKit uses a bottom-left origin; Windows and GTK use top-left coordinates.
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_window_coordinate_origin() -> c_int {
+    if cfg!(target_os = "macos") {
+        NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT
+    } else {
+        NATIVE_WINDOW_ORIGIN_TOP_LEFT
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeBrowserViewport {
@@ -404,6 +415,16 @@ mod tests {
 
     static PROFILE_RELEASED: AtomicBool = AtomicBool::new(false);
     static LIFECYCLE_ORDER: AtomicU8 = AtomicU8::new(0);
+
+    #[test]
+    fn window_coordinate_origin_matches_native_platform_convention() {
+        let expected = if cfg!(target_os = "macos") {
+            NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT
+        } else {
+            NATIVE_WINDOW_ORIGIN_TOP_LEFT
+        };
+        assert_eq!(kestrel_native_host_window_coordinate_origin(), expected);
+    }
 
     #[test]
     fn launch_mode_preserves_explicit_and_legacy_selector_precedence() {

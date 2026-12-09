@@ -47,7 +47,7 @@ struct KestrelChromeWindowContainer::State
             available.size.width, available.size.height, browser_bounds.x,
             browser_bounds.y, browser_bounds.width, browser_bounds.height,
             browser_visible ? 1 : 0,
-            KESTREL_NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT, &viewport)) {
+            kestrel_native_host_window_coordinate_origin(), &viewport)) {
       chrome_clip.hidden = YES;
       return;
     }

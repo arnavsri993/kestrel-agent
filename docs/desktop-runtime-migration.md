@@ -154,11 +154,11 @@ Linux app support.
 
 The shared Rust host entry computes the clipped browser viewport from renderer
 DIPs, rejects non-finite geometry, and converts its top-left renderer bounds to
-the native origin selected by the host. AppKit explicitly requests bottom-left
-coordinates; Windows and Linux hosts can preserve their top-left coordinates.
-Rust tests cover both origins, clipping, hidden/empty bounds, and invalid inputs;
-the C header asserts the shared FFI layout. Each OS still needs its own CEF
-window host.
+the target's native origin. Rust selects bottom-left coordinates on AppKit and
+top-left coordinates on Windows and Linux, so each platform adapter uses the
+same FFI without duplicating that policy. Rust tests cover target selection,
+both origins, clipping, hidden/empty bounds, and invalid inputs; the C header
+asserts the shared FFI layout. Each OS still needs its own CEF window host.
 
 Use the native lane directly during development:
 

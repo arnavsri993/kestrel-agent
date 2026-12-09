@@ -42,6 +42,8 @@ int32_t kestrel_native_host_browser_viewport_bounds(
     int32_t native_window_origin,
     KestrelNativeBrowserViewport* output);
 
+int32_t kestrel_native_host_window_coordinate_origin(void);
+
 #ifdef __cplusplus
 }
 #endif
