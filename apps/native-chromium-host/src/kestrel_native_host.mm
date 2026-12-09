@@ -61,6 +61,7 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_cef_lifecycle.h"
 #include "kestrel_chromium_desktop.h"
 #include "kestrel_bridge_query_handler.h"
+#include "kestrel_cef_window_delegates.h"
 #include "kestrel_durable_browser_library.h"
 #include "kestrel_extension_workbench.h"
 #include "kestrel_native_credentials.h"
@@ -648,39 +649,6 @@ bool register_renderer_scheme() {
   return CefRegisterSchemeHandlerFactory(
       "kestrel", "app", renderer_scheme_factory);
 }
-
-// Kestrel owns its browser chrome in the React renderer. Alloy BrowserViews
-// keep CEF in content-runtime mode, which supports multiple sibling views in
-// one native window and avoids bringing Chrome's own profile UI/services along
-// for the ride.
-class KestrelAlloyBrowserViewDelegate final : public CefBrowserViewDelegate {
- public:
-  cef_runtime_style_t GetBrowserRuntimeStyle() override {
-    return CEF_RUNTIME_STYLE_ALLOY;
-  }
-
- private:
-  IMPLEMENT_REFCOUNTING(KestrelAlloyBrowserViewDelegate);
-};
-
-// CEF's Chrome runtime supplies Chrome tab ownership for extension APIs. Keep this
-// delegate limited to the one extension-capable user surface in the opt-in
-// same-window probe; the privileged React shell remains an Alloy sibling and
-// continues to own Kestrel's visible chrome.
-class KestrelChromeBrowserViewDelegate final : public CefBrowserViewDelegate {
- public:
-  cef_runtime_style_t GetBrowserRuntimeStyle() override {
-    return CEF_RUNTIME_STYLE_CHROME;
-  }
-
-  ChromeToolbarType GetChromeToolbarType(
-      CefRefPtr<CefBrowserView> browser_view) override {
-    return CEF_CTT_NONE;
-  }
-
- private:
-  IMPLEMENT_REFCOUNTING(KestrelChromeBrowserViewDelegate);
-};
 
 class KestrelClient;
 KestrelClient* client_instance = nullptr;
@@ -3394,9 +3362,9 @@ class KestrelClient : public CefClient,
         chrome_extension_view_enabled_ && !chrome_extension_view_created_;
     CefRefPtr<CefBrowserViewDelegate> browser_view_delegate;
     if (use_chrome_style) {
-      browser_view_delegate = new KestrelChromeBrowserViewDelegate();
+      browser_view_delegate = CreateKestrelChromeBrowserViewDelegate();
     } else {
-      browser_view_delegate = new KestrelAlloyBrowserViewDelegate();
+      browser_view_delegate = CreateKestrelAlloyBrowserViewDelegate();
     }
     tab.view = CefBrowserView::CreateBrowserView(
         tab.client, tab.url, browser_settings, nullptr, user_browser_context_,
@@ -5353,7 +5321,7 @@ class KestrelClient : public CefClient,
     CefBrowserSettings browser_settings;
     session.view = CefBrowserView::CreateBrowserView(
         session.client, "about:blank", browser_settings, nullptr,
-        session.context, new KestrelAlloyBrowserViewDelegate());
+        session.context, CreateKestrelAlloyBrowserViewDelegate());
     if (!session.view) {
       if (error) *error = "Kestrel could not create the isolated browser view.";
       return false;
@@ -6595,102 +6563,7 @@ void schedule_close_after_ready() {
   }
 }
 
-class KestrelWindowDelegate : public CefWindowDelegate {
- public:
-  KestrelWindowDelegate(CefRefPtr<CefBrowserView> browser_view,
-                        CefRefPtr<CefBrowserView> chrome_extension_view,
-                        bool chrome_extension_window)
-      : browser_view_(browser_view),
-        chrome_extension_view_(chrome_extension_view),
-        chrome_extension_window_(chrome_extension_window) {}
 
-  // The default Kestrel window stays Alloy to avoid unnecessary Chrome profile
-  // services. The bounded extension probe opts into Chrome window ownership
-  // while its privileged React shell remains a separate Alloy BrowserView.
-  cef_runtime_style_t GetWindowRuntimeStyle() override {
-    return chrome_extension_window_ ? CEF_RUNTIME_STYLE_CHROME
-                                    : CEF_RUNTIME_STYLE_ALLOY;
-  }
-
-  void OnWindowCreated(CefRefPtr<CefWindow> window) override {
-    kestrel_window = window;
-    const cef_runtime_style_t expected_style =
-        chrome_extension_window_ ? CEF_RUNTIME_STYLE_CHROME
-                                 : CEF_RUNTIME_STYLE_ALLOY;
-    if (window->GetRuntimeStyle() != expected_style) {
-      std::cerr << "KESTREL_NATIVE_CHROMIUM_EXTENSION_WINDOW_STYLE_FAILED"
-                << std::endl;
-      window->Close();
-      return;
-    }
-    if (chrome_extension_view_) {
-      window->AddChildView(chrome_extension_view_);
-    }
-    window->AddChildView(browser_view_);
-    if (chrome_extension_view_) {
-      // Chrome ownership requires attachment first; painting requires the user
-      // surface above the full-window shell, within React's content bounds.
-      window->ReorderChildView(chrome_extension_view_, -1);
-    }
-    window->SetTitle("Kestrel");
-    if (chrome_extension_window_) {
-      if (browser_view_->GetRuntimeStyle() != CEF_RUNTIME_STYLE_ALLOY ||
-          !chrome_extension_view_ ||
-          !chrome_extension_view_->GetWindow() ||
-          !browser_view_->GetWindow() ||
-          !chrome_extension_view_->GetWindow()->IsSame(
-              browser_view_->GetWindow())) {
-        std::cerr << "KESTREL_NATIVE_CHROMIUM_EXTENSION_SAME_WINDOW_FAILED"
-                  << std::endl;
-        window->Close();
-        return;
-      }
-      std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_WINDOW_STYLE chrome"
-                << std::endl;
-      std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_SAME_WINDOW_OK"
-                << std::endl;
-    }
-    window->Show();
-    if (chrome_extension_window_) {
-      for (NSWindow* native_window in NSApp.windows) {
-        if (native_window.visible && [native_window.title isEqualToString:@"Kestrel"]) {
-          std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_OS_WINDOW "
-                    << native_window.windowNumber << std::endl;
-          break;
-        }
-      }
-    }
-  }
-
-  void OnWindowDestroyed(CefRefPtr<CefWindow> window) override {
-    kestrel_window = nullptr;
-  }
-
-  void OnLayoutChanged(CefRefPtr<CefView> view,
-                       const CefRect& new_bounds) override {
-    // CefWindow's FillLayout expands every direct child. Restore React's
-    // bounded user surface after each layout so it cannot cover Kestrel chrome.
-    if (chrome_extension_window_ && client_instance) {
-      client_instance->RestoreChromeExtensionViewBounds();
-    }
-  }
-
-  bool CanClose(CefRefPtr<CefWindow> window) override {
-    CefRefPtr<CefBrowser> browser = browser_view_->GetBrowser();
-    return !browser || browser->GetHost()->TryCloseBrowser();
-  }
-
-  CefSize GetPreferredSize(CefRefPtr<CefView> view) override {
-    return CefSize(1180, 780);
-  }
-
- private:
-  CefRefPtr<CefBrowserView> browser_view_;
-  CefRefPtr<CefBrowserView> chrome_extension_view_;
-  const bool chrome_extension_window_;
-
-  IMPLEMENT_REFCOUNTING(KestrelWindowDelegate);
-};
 
 }  // namespace
 
@@ -7297,7 +7170,7 @@ int main(int argc, char* argv[]) {
             CefRefPtr<CefBrowserView> browser_view =
                 CefBrowserView::CreateBrowserView(
                     client, shell_url, browser_settings, nullptr, shell_context,
-                    new KestrelAlloyBrowserViewDelegate());
+                    CreateKestrelAlloyBrowserViewDelegate());
             if (!browser_view) {
               std::cerr << "Kestrel could not create its privileged shell view."
                         << std::endl;
@@ -7305,9 +7178,28 @@ int main(int argc, char* argv[]) {
               return;
             }
             CefWindow::CreateTopLevelWindow(
-                new KestrelWindowDelegate(browser_view,
-                                          client->chrome_extension_view(),
-                                          chrome_extension_view_enabled));
+                new KestrelWindowDelegate(
+                    browser_view, client->chrome_extension_view(),
+                    chrome_extension_view_enabled,
+                    [](CefRefPtr<CefWindow> window) {
+                      kestrel_window = window;
+                    },
+                    [] { kestrel_window = nullptr; },
+                    [] {
+                      if (client_instance) {
+                        client_instance->RestoreChromeExtensionViewBounds();
+                      }
+                    },
+                    [] {
+                      for (NSWindow* native_window in NSApp.windows) {
+                        if (native_window.visible &&
+                            [native_window.title isEqualToString:@"Kestrel"]) {
+                          std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_OS_WINDOW "
+                                    << native_window.windowNumber << std::endl;
+                          break;
+                        }
+                      }
+                    }));
           };
       if (!user_extensions_enabled) {
         open_shell(nullptr);

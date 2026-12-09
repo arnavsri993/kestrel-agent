@@ -1,0 +1,48 @@
+#ifndef KESTREL_CEF_WINDOW_DELEGATES_H_
+#define KESTREL_CEF_WINDOW_DELEGATES_H_
+#pragma once
+
+#include <functional>
+
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_window.h"
+
+CefRefPtr<CefBrowserViewDelegate> CreateKestrelAlloyBrowserViewDelegate();
+CefRefPtr<CefBrowserViewDelegate> CreateKestrelChromeBrowserViewDelegate();
+
+class KestrelWindowDelegate final : public CefWindowDelegate {
+ public:
+  using WindowCreated = std::function<void(CefRefPtr<CefWindow>)>;
+  using WindowDestroyed = std::function<void()>;
+  using WindowAction = std::function<void()>;
+
+  KestrelWindowDelegate(
+      CefRefPtr<CefBrowserView> browser_view,
+      CefRefPtr<CefBrowserView> chrome_extension_view,
+      bool chrome_extension_window,
+      WindowCreated on_window_created,
+      WindowDestroyed on_window_destroyed,
+      WindowAction on_layout_changed,
+      WindowAction on_extension_window_shown);
+
+  cef_runtime_style_t GetWindowRuntimeStyle() override;
+  void OnWindowCreated(CefRefPtr<CefWindow> window) override;
+  void OnWindowDestroyed(CefRefPtr<CefWindow> window) override;
+  void OnLayoutChanged(CefRefPtr<CefView> view,
+                       const CefRect& new_bounds) override;
+  bool CanClose(CefRefPtr<CefWindow> window) override;
+  CefSize GetPreferredSize(CefRefPtr<CefView> view) override;
+
+ private:
+  CefRefPtr<CefBrowserView> browser_view_;
+  CefRefPtr<CefBrowserView> chrome_extension_view_;
+  const bool chrome_extension_window_;
+  WindowCreated on_window_created_;
+  WindowDestroyed on_window_destroyed_;
+  WindowAction on_layout_changed_;
+  WindowAction on_extension_window_shown_;
+
+  IMPLEMENT_REFCOUNTING(KestrelWindowDelegate);
+};
+
+#endif  // KESTREL_CEF_WINDOW_DELEGATES_H_

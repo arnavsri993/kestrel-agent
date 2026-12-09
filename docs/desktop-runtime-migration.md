@@ -132,6 +132,12 @@ The browser-side bridge query handler is kept in a CEF-only C++ translation
 unit, separate from the Objective-C++ window host. Its URL and subscription
 channel decisions still come from the Rust bridge-policy library.
 
+The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations also
+live in a CEF-only C++ translation unit. The macOS Objective-C++ host supplies
+callbacks for global window state, extension-surface layout and native
+`NSWindow` diagnostics. This narrows platform glue but does not add Windows or
+Linux app support.
+
 Use the native lane directly during development:
 
 ```sh
