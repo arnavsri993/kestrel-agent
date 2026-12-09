@@ -35,3 +35,13 @@ test('recovery heartbeat serves a constant script for every admitted role', () =
   assert.equal(requestFixture(fixtures, `/isolation-alive?role=${role}`).body, absent.body);
  }
 });
+
+test('isolation page keeps role data in the URL instead of interpolating it into HTML', () => {
+ const fixtures = createIsolationFixtures();
+ const baseline = requestFixture(fixtures, '/isolation-page?role=user');
+ assert.equal(baseline.status, 200);
+ assert.match(baseline.body, /new URLSearchParams\(location\.search\)\.get\('role'\)/);
+ for (const role of ['user', 'first', 'second', 'first-next', 'first-key', 'orphan', 'recovered']) {
+  assert.equal(requestFixture(fixtures, `/isolation-page?role=${role}`).body, baseline.body);
+ }
+});

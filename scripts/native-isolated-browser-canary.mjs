@@ -45,10 +45,10 @@ export function createIsolationFixtures() {
 		else if (url.pathname === "/isolation-page") {
 			visits.push({ role, cookie: request.headers.cookie || "" });
 			response.writeHead(200, { "content-type": "text/html", "set-cookie": `native_isolation=${encodeURIComponent(role)}; Path=/; SameSite=Lax` });
-			response.end(`<!doctype html><title>Isolated browser ${role}</title><style>body{min-height:2400px;font:20px system-ui;padding:20px}input,button{font:inherit;padding:10px}</style>
+			response.end(`<!doctype html><title>Isolated browser fixture</title><style>body{min-height:2400px;font:20px system-ui;padding:20px}input,button{font:inherit;padding:10px}</style>
 			<h1>Isolated browser fixture</h1><label>Public query <input id="query" autocomplete="off"></label><button id="act">Act once</button><a href="/isolation-page?role=first-next">Next fixture page</a>
 			<form action="/isolation-page"><input type="hidden" name="role" value="first-key"><label>Form query <input name="q" autocomplete="off"></label><button type="submit">Submit fixture</button></form>
-			<script>const role=${JSON.stringify(role)};fetch('/isolation-probe?role='+encodeURIComponent(role)+'&previous='+encodeURIComponent(localStorage.getItem('native_isolation')||''));localStorage.setItem('native_isolation',role);
+			<script>const role=new URLSearchParams(location.search).get('role');fetch('/isolation-probe?role='+encodeURIComponent(role)+'&previous='+encodeURIComponent(localStorage.getItem('native_isolation')||''));localStorage.setItem('native_isolation',role);
 			const emit=(kind,event,value='')=>fetch('/isolation-act?role='+encodeURIComponent(role)+'&kind='+kind+'&trusted='+event.isTrusted+'&value='+encodeURIComponent(value));
 			document.querySelector('#query').addEventListener('input',event=>emit('input',event,event.target.value));document.querySelector('#act').addEventListener('click',event=>emit('click',event));</script>`);
 			return true;
