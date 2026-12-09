@@ -17,6 +17,7 @@ import { selectNativeVaultRuntime } from "./native-vault-runtime-selection.mjs";
 import { nativeUpdateConfigForBuild, nativeUpdateInfoPlistEntries } from "./native-app-update-config.mjs";
 import { prepareSparkle } from "./prepare-sparkle-native.mjs";
 import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
+import { assertNativeChromiumBundleElectronFree } from "./check-native-chromium-bundle.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temporaryRoot = join(root, ".tmp");
@@ -461,6 +462,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 		await chmod(helperExecutable, 0o755);
 		await createHelperBundles({ helperExecutable, frameworks: paths.frameworks });
 		run("/usr/bin/plutil", ["-lint", join(paths.app, "Contents", "Info.plist")]);
+		await assertNativeChromiumBundleElectronFree(paths.app);
 		// Ad-hoc builds need development library-validation opt-out because macOS
 		// cannot assign a Team ID without a signing identity. Release builds require
 		// an actual Developer ID identity and use the stricter release entitlements.

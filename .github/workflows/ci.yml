@@ -117,6 +117,8 @@ jobs:
         run: corepack pnpm test:native-large-core-transfer
       - name: Package native Apple Silicon candidate
         run: corepack pnpm package:mac:native
+      - name: Check the native bundle has no Electron runtime
+        run: corepack pnpm check:native-chromium-bundle release/native-mac-arm64/Kestrel.app
       - name: Verify browser autofill in packaged native candidate
         env:
           KESTREL_NATIVE_TEST_APP: ${{ github.workspace }}/release/native-mac-arm64/Kestrel.app
