@@ -67,6 +67,7 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_native_credentials.h"
 #include "kestrel_native_core_keychain.h"
 #include "kestrel_native_sandbox_policy.h"
+#include "kestrel_native_launch_policy.h"
 #include "kestrel_native_profile_transfer.h"
 #include "kestrel_browser_local_vault.h"
 #include "kestrel_profile_reservation.h"
@@ -6717,12 +6718,11 @@ std::string bundled_shell_url() {
 
 int main(int argc, char* argv[]) {
   argc = kestrel::EnforceNativeSandboxArguments(argc, argv);
-  bool legacy_selector = false;
-  for (int i = 1; i < argc; ++i) {
-    if (std::string(argv[i]).rfind("--kestrel-", 0) == 0) legacy_selector = true;
-  }
-  const bool explicit_desktop = has_argument(argc, argv, "--kestrel-chromium-desktop");
-  const bool native_default_shell = !explicit_desktop && !legacy_selector;
+  const uint32_t launch_mode = kestrel_native_launch_mode(argc, argv);
+  const bool explicit_desktop =
+      launch_mode == kKestrelNativeLaunchExplicitDesktop;
+  const bool native_default_shell =
+      launch_mode == kKestrelNativeLaunchDefaultShell;
   if (has_argument(argc, argv, "--kestrel-live-extensions")) {
     if (!has_argument(argc, argv, "--kestrel-user-extensions") ||
         !has_argument(argc, argv, "--kestrel-chrome-tab-model") ||

@@ -134,10 +134,12 @@ channel decisions still come from the Rust bridge-policy library.
 
 The production host now calls a shared Rust C ABI facade for CEF lifecycle,
 startup and sandbox policy, external URL checks, profile reservation, and
-privileged bridge checks. The implementation crates remain independently
-testable; the facade gives the C++ CEF adapter one host-facing Rust boundary.
-CEF callback objects and the macOS process/window integration are still C++ and
-Objective-C++, so this is an integration step rather than a Rust app entrypoint.
+privileged bridge checks. It also selects the default-shell, explicit desktop,
+or legacy fixture launch path from the process arguments. The implementation
+crates remain independently testable; the facade gives the C++ CEF adapter one
+host-facing Rust boundary. CEF callback objects and the macOS process/window
+integration are still C++ and Objective-C++, so this is an integration step
+rather than a Rust app entrypoint.
 
 The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations also
 live in a CEF-only C++ translation unit. The macOS Objective-C++ host supplies

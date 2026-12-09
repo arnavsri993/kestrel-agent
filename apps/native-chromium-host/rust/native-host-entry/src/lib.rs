@@ -1,11 +1,61 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::os::raw::{c_char, c_int};
 
-// Keep the C++ host on one Rust ABI surface. The implementation crates remain
-// independently testable; this crate forwards the host's lifecycle, policy,
-// profile, and bridge calls to those libraries.
+pub const LAUNCH_MODE_LEGACY: u32 = 0;
+pub const LAUNCH_MODE_EXPLICIT_DESKTOP: u32 = 1;
+pub const LAUNCH_MODE_DEFAULT_SHELL: u32 = 2;
+
+fn launch_mode_from_arguments(arguments: &[&[u8]]) -> u32 {
+    let explicit_desktop = arguments
+        .iter()
+        .any(|argument| *argument == b"--kestrel-chromium-desktop");
+    if explicit_desktop {
+        return LAUNCH_MODE_EXPLICIT_DESKTOP;
+    }
+    if arguments
+        .iter()
+        .any(|argument| argument.starts_with(b"--kestrel-"))
+    {
+        LAUNCH_MODE_LEGACY
+    } else {
+        LAUNCH_MODE_DEFAULT_SHELL
+    }
+}
+
+/// Select the native browser launch path using the existing command-line contract.
+/// An exact explicit-desktop switch takes precedence; any other Kestrel switch
+/// keeps the legacy diagnostic/fixture path from becoming the default shell.
+///
+/// # Safety
+/// `argv` must point to `argc` readable pointers to valid null-terminated C
+/// strings, as provided by the operating system process entrypoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_launch_mode(
+    argc: c_int,
+    argv: *mut *mut c_char,
+) -> u32 {
+    if argc < 1 || argv.is_null() {
+        return LAUNCH_MODE_LEGACY;
+    }
+
+    let mut arguments = Vec::with_capacity(argc.saturating_sub(1) as usize);
+    for index in 1..argc as usize {
+        // SAFETY: the caller guarantees `argv` has `argc` readable entries.
+        let argument = unsafe { *argv.add(index) };
+        if argument.is_null() {
+            continue;
+        }
+        // SAFETY: process argument entries are valid null-terminated strings.
+        arguments.push(unsafe { CStr::from_ptr(argument) }.to_bytes());
+    }
+    launch_mode_from_arguments(&arguments)
+}
+
+// Keep the C++ host on one Rust ABI surface. This crate owns launch-mode
+// selection and forwards lifecycle, policy, profile, and bridge calls to the
+// independently testable implementation crates.
 unsafe extern "C" {
     #[link_name = "kestrel_cef_execute_process"]
     fn cef_execute_process(
@@ -243,6 +293,58 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static PROFILE_RELEASED: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn launch_mode_preserves_explicit_and_legacy_selector_precedence() {
+        assert_eq!(
+            launch_mode_from_arguments(&[]),
+            LAUNCH_MODE_DEFAULT_SHELL
+        );
+        assert_eq!(
+            launch_mode_from_arguments(&[b"--remote-debugging-port=0"]),
+            LAUNCH_MODE_DEFAULT_SHELL
+        );
+        assert_eq!(
+            launch_mode_from_arguments(&[b"--kestrel-cache-path", b"/tmp/fixture"]),
+            LAUNCH_MODE_LEGACY
+        );
+        assert_eq!(
+            launch_mode_from_arguments(&[b"--kestrel-chromium-desktop"]),
+            LAUNCH_MODE_EXPLICIT_DESKTOP
+        );
+        assert_eq!(
+            launch_mode_from_arguments(&[
+                b"--kestrel-cache-path",
+                b"/tmp/fixture",
+                b"--kestrel-chromium-desktop",
+            ]),
+            LAUNCH_MODE_EXPLICIT_DESKTOP
+        );
+        assert_eq!(
+            launch_mode_from_arguments(&[b"--kestrel-chromium-desktop=1"]),
+            LAUNCH_MODE_LEGACY
+        );
+    }
+
+    #[test]
+    fn launch_mode_ffi_reads_the_operating_system_argument_vector() {
+        let strings = [
+            std::ffi::CString::new("Kestrel").unwrap(),
+            std::ffi::CString::new("--kestrel-chromium-desktop").unwrap(),
+        ];
+        let mut argv = strings
+            .iter()
+            .map(|argument| argument.as_ptr() as *mut c_char)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            unsafe { kestrel_native_host_launch_mode(argv.len() as c_int, argv.as_mut_ptr()) },
+            LAUNCH_MODE_EXPLICIT_DESKTOP
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_launch_mode(1, std::ptr::null_mut()) },
+            LAUNCH_MODE_LEGACY
+        );
+    }
 
     #[unsafe(no_mangle)]
     extern "C" fn kestrel_cef_execute_process(
