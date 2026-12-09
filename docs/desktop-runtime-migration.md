@@ -244,24 +244,26 @@ Kestrel window host or installer on either OS.
 The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists
 Linux, macOS, and Windows on both x86_64 and ARM64. The latest upstream release
-observed on 2026-12-09 is `158.1.0+158.0.7`, published December 6; it no longer
-matches this host's standard CEF `156.0.15` / Chromium `156.0.8078.80` pin. An
-isolated build of the upstream `cefsimple` example completed on Apple Silicon
-against the matching standard CEF 156 package. This verifies the bindings and
-build toolchain only: the repository still has no full Rust Kestrel host, and
-no Kestrel renderer, bridge, profile, or feature path was exercised. A full
-Rust CEF build requires the standard package with its CMake sources.
+observed on 2026-12-09 is `158.1.0+158.0.7`, published December 6; it matches
+the refreshed standard CEF `158.0.7` / Chromium `158.0.8127.108` pin. An
+earlier isolated build of the upstream `cefsimple` example completed on Apple
+Silicon against CEF 156. It has not been repeated against CEF 158. That example
+verifies bindings and build tools only: the repository still has no full Rust
+Kestrel host, and no Kestrel renderer, bridge, profile, or feature path was
+exercised. A full Rust CEF build requires the standard package with its CMake
+sources.
 
-The custom local-vault CEF and Chromium patches are pinned to the 156 source
-commits in `apps/native-chromium-host/cef-patches/manifest.json`; neither patch
-set has been rebased, built, and runtime-verified against CEF 158. The
-ChromiumDash and Chrome release-feed endpoints returned HTTP 403 during the
-2026-12-09 advisory check, so this review did not establish a CVE-to-build
-mapping for the shipped Chromium version. Treat the age of the CEF 156 pin as
-an unresolved security release blocker. Do not advance the version string or
-ship a stock runtime as a substitute: update only after rebasing both vault
-patch sets, building the patched engine, reviewing Chromium advisories, and
-repeating profile, credential, extension, and packaged-app verification.
+The custom local-vault CEF and Chromium patches are pinned to the 158 source
+commits in `apps/native-chromium-host/cef-patches/manifest.json`. Their bounded
+upstream source fixtures now pass `git apply --check`, including the two
+updated Chromium `BrowserProcessImpl` contexts. The patched CEF framework has
+not been rebuilt or runtime-verified at this pin. The official CEF index lists
+CEF 158.0.7 / Chromium 158.0.8127.108 across Apple Silicon, Windows x64, and
+Linux x64. Chrome Stable is 159.0.8154.58; Google's December 8 release note
+reports 273 security fixes. CEF remains one milestone behind, and a per-advisory
+mapping is still outstanding. The patch refresh does not establish release
+readiness; complete that mapping and rebuild, package, and verify the patched
+engine on all target platforms before shipment.
 
 An upstream [macOS ARM64 login crash report](https://github.com/tauri-apps/cef-rs/issues/456)
 describes a browser-process crash after submitting Google credentials with

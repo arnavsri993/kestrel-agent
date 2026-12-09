@@ -21,11 +21,11 @@ const temporaryRoot = join(root, ".tmp");
 // CEF 152 introduced the maintained GCM-disable patch retained by this pin.
 // It prevents background registration traffic from older builds even when the
 // host requests Chromium's background-networking flags.
-export const CEF_VERSION = "156.0.15+gcf671c0+chromium-156.0.8078.80";
+export const CEF_VERSION = "158.0.7+g8900448+chromium-158.0.8127.108";
 export const CEF_PLATFORM = "macosarm64";
 export const CEF_ARCHIVE = `cef_binary_${CEF_VERSION}_${CEF_PLATFORM}.tar.bz2`;
 export const CEF_SHA256 =
-	"938081b5bb552b4990b9667662d9909429d2c113d862c83826322310835666f9";
+	"45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647";
 export const CEF_URL = `https://cef-builds.spotifycdn.com/${encodeURIComponent(
 	CEF_ARCHIVE,
 )}`;

@@ -9,13 +9,13 @@
   "compiledOrRuntimeVerified": false,
   "pins": {
     "cef": {
-      "commit": "cf671c072925b27823a61181152f4f288e8e4306",
-      "version": "156.0.15+gcf671c0+chromium-156.0.8078.80",
+      "commit": "89004482e7003e635a6178275ac8c294c1512103",
+      "version": "158.0.7+g8900448+chromium-158.0.8127.108",
       "repository": "https://github.com/chromiumembedded/cef"
     },
     "chromium": {
-      "commit": "fb096c0011f9d50f0a264a9376420cdea9c421e3",
-      "tag": "156.0.8078.80",
+      "commit": "5ff9b21a37fbc784561076fb23670ae4694bb605",
+      "tag": "158.0.8127.108",
       "repository": "https://chromium.googlesource.com/chromium/src"
     }
   },
@@ -23,7 +23,7 @@
     {
       "repository": "cef",
       "file": "cef-kestrel-vault.patch",
-      "sha256": "2759791316808ce6d995421fe57ad31301ca2548e69de8572067fa22e37106c0",
+      "sha256": "61ecf89fd2b206fb4aa4347ae2ccd206f71023644558862ba49f7bf9210c2819",
       "targets": [
         "BUILD.gn",
         "cef_paths2.gypi",
@@ -33,22 +33,22 @@
       "upstreamFiles": [
         {
           "path": "BUILD.gn",
-          "sha256": "c98b9601692fb139c5bb5c77027fb5d7313f1ecde31530bdcf8b24ac2d11453d"
+          "sha256": "20d87db288ebc596be0aae7b2a368ef13ed30e8c414e128f1397e8734e3502a0"
         },
         {
           "path": "cef_paths2.gypi",
-          "sha256": "af0d0e4112a64e3419a4a9093ff6ca7ee1f93c943f6d7785352f0d968400e9e6"
+          "sha256": "323227f8c13a388b6da56df2dcf2cece71c68abac745dbc4809e81b6e789207a"
         },
         {
           "path": "libcef/browser/context.cc",
-          "sha256": "ffa17d1d1d2524a492c49fdff3e5703d0d3f480337b5e153d0ed955aa5e36c99"
+          "sha256": "a9e88134da559e0d85ac6366adef707683a311fe18984663996cf9a4ee55226a"
         }
       ]
     },
     {
       "repository": "chromium",
       "file": "chromium-kestrel-vault.patch",
-      "sha256": "3c4d5b0a22aed170287ea8c8df7b2f918e3ccdcbab8814407744298c810e9464",
+      "sha256": "f8ad252eb060eed2f29aeee8382e5df425ae02e0cab491a6aa84154e2b66c12e",
       "targets": [
         "chrome/browser/browser_process_impl.cc",
         "components/os_crypt/async/browser/BUILD.gn",
@@ -60,19 +60,19 @@
       "upstreamFiles": [
         {
           "path": "chrome/browser/browser_process_impl.cc",
-          "sha256": "122592a2009ac44209f402762327c287d6ec2be39fabe9bc2e7497f023a58c7e"
+          "sha256": "d1fc130bfd4b46bb4975fccb4aa1bd82cb7990f94858e2012984c9d129332ffb"
         },
         {
           "path": "components/os_crypt/async/browser/BUILD.gn",
-          "sha256": "754f8314492ebd25784459941db056d356222d3c3b5a81309338de066d6290d8"
+          "sha256": "2aeb4bf465eb56c5103385939c818ac589be9f1d86ccee9ce830c6b755164d37"
         },
         {
           "path": "chrome/browser/ui/views/frame/browser_view.cc",
-          "sha256": "1f50fd9bd07c94240a180e004fdec4469356f256fc936936363541f740942e0a"
+          "sha256": "6a6340a9bd1453ab7229a5affe1df6508e2dead88260905a08bc0edd67d397a5"
         },
         {
           "path": "chrome/browser/ui/views/frame/browser_view.h",
-          "sha256": "0672990c45e87d45d3b0918a1fa46d14b1de078203f93c9d8ba0bd42036af766"
+          "sha256": "75c99d93a2693707ca208b4305e176bad7b56b8fd7f1029faf1896358259eadf"
         }
       ]
     }

@@ -5486,18 +5486,39 @@ does not prove protected-profile continuity. The current app/profile in manual
 use is left running and preserved. Canonical `/Applications/Kestrel.app` remains
 the existing Electron app.
 
-## CEF/Chromium freshness review — 2026-12-08
+## CEF 158 pin refresh and security check — 2026-12-09
 
-The native runtime pin in `scripts/prepare-native-chromium-runtime.mjs` is CEF
-`156.0.15+gcf671c0+chromium-156.0.8078.80`. The
-[Chrome for Testing stable snapshot](https://github.com/GoogleChromeLabs/chrome-for-testing/blob/main/data/last-known-good-versions.json)
-published on 2026-12-08 reports Chrome `158.0.8127.107`, and the
-[CEF compatibility file](https://github.com/chromiumembedded/cef/blob/master/CHROMIUM_BUILD_COMPATIBILITY.txt)
-points its current source build at Chromium `158.0.8127.0`. The candidate is two
-Chromium milestones behind those references.
+The previous native pin, CEF 156.0.15 / Chromium 156.0.8078.80, was behind the
+maintained CEF stable line. The official CEF build index lists
+`158.0.7+g8900448+chromium-158.0.8127.108` for macOS arm64, Windows x64, and
+Linux x64. The archive SHA-1 values matched that index. Their computed SHA-256
+pins are:
 
-This review records version drift; it does not map individual Chromium security
-advisories to the pinned CEF patch set. Before release, either advance the CEF
-runtime and rerun the native packaged checks, or attach a reviewed advisory map
-that records each applicable fix or backport. No CVE severity or exploitability
-claim is made here. The installed canonical app and its profile were not used.
+- macOS arm64:
+  `45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647`
+- Windows x64:
+  `023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af`
+- Linux x64:
+  `c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085`
+
+The CEF and Chromium vault patches were rebased to CEF commit
+`89004482e7003e635a6178275ac8c294c1512103` and Chromium commit
+`5ff9b21a37fbc784561076fb23670ae4694bb605`. The bounded upstream fixture
+downloaded the seven original source files, verified their SHA-256 hashes, and
+confirmed both patches apply. The Chromium key-provider insertion now accounts
+for the additional macOS user-data-directory protection branch in
+`BrowserProcessImpl`.
+
+Validation passed on Linux x64: pinned CEF shared app, bridge, and window
+delegates compiled; the upstream patch fixture and custom-CEF runtime tests
+passed 18 checks (1 macOS-only skip). CI now runs that upstream patch fixture
+on the packaged Mac job. Cross-platform CEF 158 compile and package results on
+native Windows and macOS runners are pending for this new head.
+
+Google promoted Chrome 159.0.8154.58 to Stable on 2026-12-08; its release note
+reports 273 security fixes. Public CEF stable packages are at Chromium
+158.0.8127.108, one milestone behind Chrome Stable. The pinned version has no
+per-advisory map to those 273 fixes, and the custom vault-enabled CEF framework
+has not been rebuilt or runtime-tested at 158. The native candidate remains
+unverified for release. No installed app, encrypted profile, credential, or
+provider login was changed.

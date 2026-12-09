@@ -281,6 +281,10 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build:desktop
       - run: corepack pnpm test:desktop-file-icon-guard
+      - name: Verify vault patches against pinned CEF upstream sources
+        env:
+          KESTREL_VERIFY_UPSTREAM_PATCHES: "1"
+        run: corepack pnpm exec vitest run scripts/prepare-native-vault-cef.test.mjs
       - run: corepack pnpm test
       - run: corepack pnpm test:desktop-smoke
       - run: corepack pnpm test:desktop-single-instance

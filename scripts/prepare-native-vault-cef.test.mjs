@@ -37,8 +37,8 @@ test('preflight rejects insufficient disk and incomplete build tools', () => {
 
 test('patch digests and exact Chromium/CEF commits are pinned', () => {
   assert.equal(verifyPatchDigests(), true);
-  assert.equal(manifest.pins.cef.commit, 'cf671c072925b27823a61181152f4f288e8e4306');
-  assert.equal(manifest.pins.chromium.commit, 'fb096c0011f9d50f0a264a9376420cdea9c421e3');
+  assert.equal(manifest.pins.cef.commit, '89004482e7003e635a6178275ac8c294c1512103');
+  assert.equal(manifest.pins.chromium.commit, '5ff9b21a37fbc784561076fb23670ae4694bb605');
   assert.equal(manifest.compiledOrRuntimeVerified, false);
 });
 
@@ -48,7 +48,7 @@ test('source metadata requires the real branch history and matching upstream ver
   for (const value of [undefined, {}, { ...valid, shallow: true }, { ...valid, hasMasterReference: false }]) {
     assert.throws(() => validateCefBuildMetadata(value), /full history and the upstream origin\/master reference/);
   }
-  assert.throws(() => validateCefBuildMetadata({ ...valid, version: '156.0.0+gcf671c0+chromium-156.0.8078.80' }), /Do not relabel/);
+  assert.throws(() => validateCefBuildMetadata({ ...valid, version: '158.0.0+g8900448+chromium-158.0.8127.108' }), /Do not relabel/);
   assert.throws(() => validateCefBuildMetadata({ ...valid, version: undefined }), /version formatter/);
 });
 
@@ -89,4 +89,4 @@ test.skipIf(process.env.KESTREL_VERIFY_UPSTREAM_PATCHES !== '1')('patches apply 
   assert.equal(result.patchAppliesToPinnedUpstream, true);
   assert.ok(result.downloadedBytes > 0 && result.downloadedBytes < 600_000);
   assert.equal(result.compiledOrRuntimeVerified, false);
-});
+}, 30_000);

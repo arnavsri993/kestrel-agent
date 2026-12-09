@@ -1,16 +1,17 @@
 diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
-index bed9453f156ba5b94a8daa5261085045e288098e..ff812bea6f003298d7348a676d46bd5c37b81c1f 100644
+index 3c239c749d67e210eaf75a8255f1f3380b8f1b01..a9bbd8ffe00965aa04bff9f3798a966bab83914c 100644
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
-@@ -283,6 +283,7 @@ void OnLocalStatePrefsLoaded();
- #endif
-
+@@ -282,7 +282,8 @@
  #if BUILDFLAG(IS_MAC)
+ #include "base/types/expected.h"
+ #include "chrome/common/chrome_paths_internal.h"
+ #include "components/os_crypt/async/browser/key_provider.h"
 +#include "components/os_crypt/async/browser/kestrel_vault_key_provider.h"
  #include "components/os_crypt/async/browser/keychain_key_provider.h"
  #endif
 
-@@ -1648,7 +1649,14 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
+@@ -1691,7 +1692,14 @@
  #endif  // BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
 
  #if BUILDFLAG(IS_MAC)
@@ -23,11 +24,11 @@ index bed9453f156ba5b94a8daa5261085045e288098e..ff812bea6f003298d7348a676d46bd5c
 +        /*precedence=*/100u,
 +        std::make_unique<os_crypt_async::KestrelVaultKeyProvider>());
 +  } else if (base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider)) {
-     providers.emplace_back(std::make_pair(
-         /*precedence=*/10u,
-         std::make_unique<os_crypt_async::KeychainKeyProvider>()));
+     if (!base::FeatureList::IsEnabled(
+             features::kKeychainKeyProviderUserDataDirProtection) ||
+         chrome::IsUsingDefaultDataDirectory().value_or(false)) {
 diff --git a/components/os_crypt/async/browser/BUILD.gn b/components/os_crypt/async/browser/BUILD.gn
-index 2309659150f87cced2def4071588c60cdc9c591c..76595a25f3b735b0f8251509117bec1df008a2f3 100644
+index 750e46c97b64dccccf4268e912df5dbdb6516b3c..447635758c73eb52e52b047ff4e73abc9812419e 100644
 --- a/components/os_crypt/async/browser/BUILD.gn
 +++ b/components/os_crypt/async/browser/BUILD.gn
 @@ -19,6 +19,14 @@ component("browser") {
@@ -195,7 +196,7 @@ index 0000000000000000000000000000000000000000..31c37c8ca205719a4c1df9eb7d285356
 +#endif  // COMPONENTS_OS_CRYPT_ASYNC_BROWSER_KESTREL_VAULT_KEY_PROVIDER_H_
 
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b68f089..1436d2b 100644
+index 764e2952938b4755319b7c30ac1ed3be0905dd75..a431de7cbe7f5ac3790bd2e7664cf5453b5f5424 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -22,2 +22,3 @@
@@ -644,7 +645,7 @@ index b68f089..1436d2b 100644
 +    AddChildView(kestrel_frame_view_.get());
    ReparentTopContainerForEndOfImmersive();
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 6c4807b..b247b83 100644
+index e39729b48373e18b611273d3e74fe0405abf2ace..ef6b84a6fd9706570f834bfae268eaa1b49504b8 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -21,2 +21,4 @@

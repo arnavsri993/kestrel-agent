@@ -1,5 +1,5 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index dd0a558c0..8ceef4fa2 100644
+index 4d5ed330a68f6ff79f4a482755f732fbd533a872..77d1493ef8a2aa8264cfe8d253c0488c0f26de50 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
 @@ -1122,5 +1122,8 @@ source_set("libcef_static") {
@@ -13,7 +13,7 @@ index dd0a558c0..8ceef4fa2 100644
    } else {
      sources += [
 diff --git a/cef_paths2.gypi b/cef_paths2.gypi
-index df2727da2..fd6d4d1b0 100644
+index e445e3c993b9c7ae789e18e429a6751f6fdf050d..37a3cb4f0b349d72298b0399ba5f01a6a22ee4f0 100644
 --- a/cef_paths2.gypi
 +++ b/cef_paths2.gypi
 @@ -37,4 +37,5 @@
@@ -75,7 +75,7 @@ index 000000000..5e2f7adaf
 +#endif
 +#endif  // CEF_INCLUDE_CEF_KESTREL_VAULT_H_
 diff --git a/libcef/browser/context.cc b/libcef/browser/context.cc
-index 53abc8dba..51bf1c95e 100644
+index b6833a7a901d4f6695bf59952d83ddcf7a904d0b..563c9903484031b884f89595a0080665bae58177 100644
 --- a/libcef/browser/context.cc
 +++ b/libcef/browser/context.cc
 @@ -6,4 +6,5 @@

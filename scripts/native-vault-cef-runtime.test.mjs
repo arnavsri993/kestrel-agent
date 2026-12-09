@@ -21,15 +21,15 @@ const dylibMetadata = `fixture:\nLoad command 0
       cmdsize 112
          name @executable_path/../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework (offset 24)
    time stamp 0 Thu Jan  1 00:00:00 1970
-      current version 1560.0.15
-compatibility version 1560.0.15
+      current version 1580.0.7
+compatibility version 1580.0.7
 `;
 const versionHeader = `#define CEF_VERSION "${manifest.pins.cef.version}"
 #define CEF_COMMIT_HASH "${manifest.pins.cef.commit}"
-#define CHROME_VERSION_MAJOR 156
+#define CHROME_VERSION_MAJOR 158
 #define CHROME_VERSION_MINOR 0
-#define CHROME_VERSION_BUILD 8078
-#define CHROME_VERSION_PATCH 80
+#define CHROME_VERSION_BUILD 8127
+#define CHROME_VERSION_PATCH 108
 `;
 
 async function fixture({ versioned = false } = {}) {
@@ -74,7 +74,7 @@ async function fixture({ versioned = false } = {}) {
     calls.push({ command, args });
     if (command === '/usr/bin/lipo') return 'arm64\n';
     if (command === '/usr/bin/nm') return '0000000000001000 T _cef_kestrel_vault_api_version\n0000000000002000 T _cef_kestrel_vault_configure\n';
-    if (command === '/usr/libexec/PlistBuddy') return args[1] === 'Print :CFBundleShortVersionString' ? '156.0.15.0\n' : '15.0\n';
+    if (command === '/usr/libexec/PlistBuddy') return args[1] === 'Print :CFBundleShortVersionString' ? '158.0.7.0\n' : '7.0\n';
     if (command === '/usr/bin/otool') return dylibMetadata;
     if (command === '/usr/bin/codesign') return '';
     throw new Error(`Unexpected probe ${command}`);
@@ -104,14 +104,14 @@ test('rejects stale framework metadata even when the header and receipt match th
   }
   for (const field of ['current version', 'compatibility version']) {
     await assert.rejects(item.validate({ probe: (command, args) => command.endsWith('/otool')
-      ? dylibMetadata.replace(`${field} 1560.0.15`, `${field} 1560.0.0`) : item.probe(command, args) }), new RegExp(`Mach-O ${field} mismatch`));
+      ? dylibMetadata.replace(`${field} 1580.0.7`, `${field} 1580.0.0`) : item.probe(command, args) }), new RegExp(`Mach-O ${field} mismatch`));
   }
   assert(!item.calls.some(({ command }) => command.endsWith('/codesign')), 'Stale metadata reached final signature acceptance.');
 });
 
 test('refuses missing, duplicate or ambiguous Mach-O dylib identities', async () => {
   const item = await fixture();
-  for (const output of ['', `${dylibMetadata}\n${dylibMetadata}`, dylibMetadata.replace('current version 1560.0.15', 'current version 1560.0.15\ncurrent version 1560.0.15')]) {
+  for (const output of ['', `${dylibMetadata}\n${dylibMetadata}`, dylibMetadata.replace('current version 1580.0.7', 'current version 1580.0.7\ncurrent version 1580.0.7')]) {
     await assert.rejects(item.validate({ probe: (command, args) => command.endsWith('/otool') ? output : item.probe(command, args) }), /dylib identity|version mismatch/);
   }
 });
@@ -135,8 +135,8 @@ test.skipIf(process.platform !== 'darwin')('checks actual signed Mach-O/plist me
 <key>CFBundleIdentifier</key><string>com.kestrel.inert-metadata-fixture</string>
 <key>CFBundleExecutable</key><string>Chromium Embedded Framework</string>
 <key>CFBundlePackageType</key><string>FMWK</string>
-<key>CFBundleShortVersionString</key><string>156.0.15.0</string>
-<key>CFBundleVersion</key><string>15.0</string>
+<key>CFBundleShortVersionString</key><string>158.0.7.0</string>
+<key>CFBundleVersion</key><string>7.0</string>
 </dict></plist>`);
   const run = (command, args) => {
     const result = spawnSync(command, args, { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024 });
@@ -150,11 +150,11 @@ test.skipIf(process.platform !== 'darwin')('checks actual signed Mach-O/plist me
     item.receipt.framework.sha256 = createHash('sha256').update(await readFile(item.binary)).digest('hex');
     await writeFile(item.receiptPath, JSON.stringify(item.receipt));
   };
-  await compile('1560.0.15');
+  await compile('1580.0.7');
   const result = await item.validate({ probe: undefined });
   assert.equal(result.frameworkVersionMetadataVerified, true);
   assert.equal(result.runtimeBehaviorVerified, false);
-  await compile('1560.0.0');
+  await compile('1580.0.0');
   await assert.rejects(item.validate({ probe: undefined }), /Mach-O current version mismatch/);
 }, 60000);
 
@@ -185,7 +185,7 @@ test('rejects exported data, missing exports, incompatible architecture and sign
 test('rejects version, source pins, patch digests and framework hash mismatches', async () => {
   const item = await fixture();
   const header = path.join(item.runtime, 'include/cef_version.h');
-  await writeFile(header, versionHeader.replace('CHROME_VERSION_PATCH 80', 'CHROME_VERSION_PATCH 81'));
+  await writeFile(header, versionHeader.replace('CHROME_VERSION_PATCH 108', 'CHROME_VERSION_PATCH 109'));
   await assert.rejects(item.validate(), /version\/commit mismatch/);
   await writeFile(header, versionHeader);
   const writeReceipt = async (mutate) => {

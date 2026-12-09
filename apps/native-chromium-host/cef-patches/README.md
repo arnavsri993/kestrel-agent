@@ -3,10 +3,24 @@
 This is a source patch set with focused object compilation verified locally;
 the full framework build remains unfinished. It is not a usable CEF binary or a
 verified replacement for the installed app. `manifest.json` pins CEF
-`cf671c072925b27823a61181152f4f288e8e4306` and Chromium
-`fb096c0011f9d50f0a264a9376420cdea9c421e3` (tag `156.0.8078.80`), records patch
+`89004482e7003e635a6178275ac8c294c1512103` and Chromium
+`5ff9b21a37fbc784561076fb23670ae4694bb605` (tag `158.0.8127.108`), records patch
 SHA256 digests, and records the exact original-file SHA256 values used to check
-application. Only five small original files are needed for the apply fixture.
+application. Seven bounded original files are needed for the apply fixture.
+
+## Chromium security freshness check (2026-12-09)
+
+The official CEF build index lists CEF `158.0.7+g8900448` with Chromium
+`158.0.8127.108` for macOS arm64, Windows x64, and Linux x64. Google promoted
+Chrome `159.0.8154.58` to Stable on 2026-12-08 and its release note reports 273
+security fixes. The CEF engine is one milestone behind Chrome Stable. The
+available public CEF stable index has no CEF 159 build, and this check does not
+map every Chrome 159 fix to the CEF 158 branch. Recheck this pin before shipment
+and complete that advisory mapping; the custom framework still needs a full
+rebuild and runtime verification.
+
+Sources: [CEF build index](https://cef-builds.spotifycdn.com/index.json),
+[Chrome 159 stable release note](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html).
 
 ## API and startup boundary
 

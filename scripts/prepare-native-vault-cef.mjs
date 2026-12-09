@@ -15,6 +15,30 @@ export const REQUIRED_CEF_SYMBOLS = Object.freeze({
   cef_kestrel_vault_configure: 'int(uint8_t*, size_t)',
 });
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+function downloadPinnedSource(url, { gitiles = false } = {}) {
+  const transferLimit = gitiles ? 334_000 : 250_000;
+  const args = ['--fail', '--silent', '--show-error', '--location', '--max-time', '30',
+    '--max-filesize', String(transferLimit), '--proto', '=https', '--proto-redir', '=https', url];
+  const result = spawnSync('curl', args, { encoding: null, maxBuffer: transferLimit + 1, timeout: 31_000 });
+  if (result.error || result.status !== 0) {
+    const detail = result.error?.message || result.stderr?.toString('utf8').trim() ||
+      `exit ${result.status}`;
+    throw new Error(`Pinned-source download failed: ${detail}`);
+  }
+  if (!Buffer.isBuffer(result.stdout) || result.stdout.length > transferLimit) {
+    throw new Error('Pinned-source response exceeded the bounded transfer budget.');
+  }
+  if (!gitiles) return result.stdout;
+  const response = result.stdout.toString('ascii');
+  const prefix = ")]}'\n";
+  const encoded = (response.startsWith(prefix) ? response.slice(prefix.length) : response).trim();
+  const data = Buffer.from(encoded, 'base64');
+  if (!encoded || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) ||
+      data.toString('base64') !== encoded || data.length > 250_000) {
+    throw new Error('Pinned Chromium Gitiles file exceeded the 250 KB source budget or was malformed.');
+  }
+  return data;
+}
 const run = (command, args, cwd) => {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 1024 * 1024, timeout: 30_000 });
   if (result.error || result.status !== 0) {
@@ -161,23 +185,14 @@ export async function verifyUpstreamPatchFixture({ cacheRoot = path.join(reposit
       const repo = entry.repository;
       const root = repo === 'cef' ? path.join(sourceRoot, 'cef') : sourceRoot;
       for (const file of entry.upstreamFiles) {
-        const organization = repo === 'cef' ? 'chromiumembedded/cef' : 'chromium/chromium';
-        const url = `https://raw.githubusercontent.com/${organization}/${manifest.pins[repo].commit}/${file.path}`;
-        const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-        if (!response.ok) throw new Error(`Pinned primary-source fetch failed (${response.status}): ${url}`);
-        // Enforce a bound even if Content-Length is absent/untrusted.
-        const chunks = [];
-        let bytes = 0;
-        for await (const chunk of response.body) {
-          bytes += chunk.length;
-          if (bytes > 250_000 || downloadedBytes + bytes > 600_000) {
-            await response.body.cancel().catch(() => {});
-            throw new Error('Pinned-source fixture exceeded the 600 KB download budget.');
-          }
-          chunks.push(chunk);
+        const url = repo === 'cef'
+          ? `https://raw.githubusercontent.com/chromiumembedded/cef/${manifest.pins.cef.commit}/${file.path}`
+          : `${manifest.pins.chromium.repository}/+/refs/tags/${manifest.pins.chromium.tag}/${file.path}?format=TEXT`;
+        const data = downloadPinnedSource(url, { gitiles: repo === 'chromium' });
+        if (downloadedBytes + data.length > 600_000) {
+          throw new Error('Pinned-source fixture exceeded the 600 KB download budget.');
         }
-        downloadedBytes += bytes;
-        const data = Buffer.concat(chunks);
+        downloadedBytes += data.length;
         if (digest(data) !== file.sha256) throw new Error(`Primary-source SHA256 mismatch: ${repo}/${file.path}`);
         const filename = path.join(root, file.path);
         await mkdir(path.dirname(filename), { recursive: true });

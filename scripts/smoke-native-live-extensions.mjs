@@ -426,7 +426,7 @@ function checkRuntime(extension) {
 try {
 	await start();
 	if (process.env.KESTREL_NATIVE_CWS_DIAGNOSTICS === "1")
-		report.nativeCwsProbes = await diagnoseCws(report.browserProductVersion ?? "156.0.8078.80");
+		report.nativeCwsProbes = await diagnoseCws(report.browserProductVersion ?? "158.0.8127.108");
 	assert.deepEqual((await request({ type: "browser-list-extensions" })).extensions, []);
 	for (const payload of [
 		{ type: "browser-install-extension-url", inspectionId: randomUUID(), path: "/tmp/untrusted-extension" },

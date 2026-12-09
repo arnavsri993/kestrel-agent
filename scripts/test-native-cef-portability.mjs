@@ -9,17 +9,17 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cmake = process.env.CMAKE?.trim() || "cmake";
-const cefVersion = "156.0.15+gcf671c0+chromium-156.0.8078.80";
+const cefVersion = "158.0.7+g8900448+chromium-158.0.8127.108";
 const targets = {
 	linux: {
 		platform: "linux64",
 		archive: `cef_binary_${cefVersion}_linux64_minimal.tar.bz2`,
-		sha256: "6873f975bb047316680ea1839980ed5bd4c33c8cd4ce45761c94211856605388",
+		sha256: "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085",
 	},
 	win32: {
 		platform: "windows64",
 		archive: `cef_binary_${cefVersion}_windows64_minimal.tar.bz2`,
-		sha256: "371efdf09dce30569d9a0880727be79fea96ab5ba6f7be533c9332bb0790385a",
+		sha256: "023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af",
 	},
 };
 const target = targets[process.platform];
