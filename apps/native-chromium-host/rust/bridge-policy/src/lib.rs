@@ -121,7 +121,16 @@ mod tests {
         let shell_url = "file:///Applications/Kestrel.app/Contents/Resources/kestrel-shell/index.html";
         assert!(trusted_shell_document_allowed(true, shell_url, shell_url));
         assert!(!trusted_shell_document_allowed(false, shell_url, shell_url));
-        assert!(!trusted_shell_document_allowed(true, "file:///tmp/other.html", shell_url));
+        for untrusted_url in [
+            "file:///tmp/other.html",
+            "https://example.com/",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+        ] {
+            assert!(
+                !trusted_shell_document_allowed(true, untrusted_url, shell_url),
+                "unexpectedly trusted {untrusted_url}"
+            );
+        }
         assert!(!trusted_shell_document_allowed(
             true,
             &format!("{shell_url}?untrusted=1"),
