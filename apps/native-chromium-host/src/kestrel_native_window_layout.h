@@ -13,6 +13,13 @@ typedef struct KestrelNativeBrowserViewport {
   int32_t visible;
 } KestrelNativeBrowserViewport;
 
+// Renderer input is top-left. Choose the origin expected by the native parent
+// view (AppKit commonly uses bottom-left; Win32 and GTK use top-left).
+typedef enum KestrelNativeWindowCoordinateOrigin {
+  KESTREL_NATIVE_WINDOW_ORIGIN_TOP_LEFT = 0,
+  KESTREL_NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT = 1,
+} KestrelNativeWindowCoordinateOrigin;
+
 #ifdef __cplusplus
 static_assert(sizeof(KestrelNativeBrowserViewport) == 40,
               "Rust browser viewport ABI size changed");
@@ -32,6 +39,7 @@ int32_t kestrel_native_host_browser_viewport_bounds(
     double requested_width,
     double requested_height,
     int32_t requested_visible,
+    int32_t native_window_origin,
     KestrelNativeBrowserViewport* output);
 
 #ifdef __cplusplus

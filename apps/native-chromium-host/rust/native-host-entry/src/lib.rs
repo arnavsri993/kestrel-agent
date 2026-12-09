@@ -6,6 +6,8 @@ use std::os::raw::{c_char, c_int};
 pub const LAUNCH_MODE_LEGACY: u32 = 0;
 pub const LAUNCH_MODE_EXPLICIT_DESKTOP: u32 = 1;
 pub const LAUNCH_MODE_DEFAULT_SHELL: u32 = 2;
+pub const NATIVE_WINDOW_ORIGIN_TOP_LEFT: c_int = 0;
+pub const NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT: c_int = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -28,6 +30,7 @@ fn calculate_browser_viewport(
     requested_width: f64,
     requested_height: f64,
     requested_visible: c_int,
+    native_window_origin: c_int,
 ) -> Option<NativeBrowserViewport> {
     let inputs = [
         container_width,
@@ -48,11 +51,14 @@ fn calculate_browser_viewport(
     let top = requested_top.clamp(0.0, container_height);
     let width = requested_width.clamp(0.0, container_width - x);
     let height = requested_height.clamp(0.0, container_height - top);
+    let y = match native_window_origin {
+        NATIVE_WINDOW_ORIGIN_TOP_LEFT => top,
+        NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT => container_height - top - height,
+        _ => return None,
+    };
     Some(NativeBrowserViewport {
         x,
-        // Renderer bounds use a top-left origin. Native CEF child views use
-        // the bottom-left coordinate system exposed by AppKit and CEF Views.
-        y: container_height - top - height,
+        y,
         width,
         height,
         visible: i32::from(requested_visible != 0 && width > 0.0 && height > 0.0),
@@ -72,6 +78,7 @@ pub unsafe extern "C" fn kestrel_native_host_browser_viewport_bounds(
     requested_width: f64,
     requested_height: f64,
     requested_visible: c_int,
+    native_window_origin: c_int,
     output: *mut NativeBrowserViewport,
 ) -> c_int {
     if output.is_null() {
@@ -85,6 +92,7 @@ pub unsafe extern "C" fn kestrel_native_host_browser_viewport_bounds(
         requested_width,
         requested_height,
         requested_visible,
+        native_window_origin,
     ) else {
         // SAFETY: the caller guarantees writable output storage.
         unsafe { *output = NativeBrowserViewport::default() };
@@ -459,6 +467,7 @@ mod tests {
                     200.0,
                     100.0,
                     1,
+                    NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT,
                     &mut viewport,
                 )
             },
@@ -477,6 +486,65 @@ mod tests {
     }
 
     #[test]
+    fn browser_viewport_preserves_top_left_origin_for_windows_and_linux_hosts() {
+        let mut viewport = NativeBrowserViewport::default();
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    10.0,
+                    20.0,
+                    40.0,
+                    30.0,
+                    1,
+                    NATIVE_WINDOW_ORIGIN_TOP_LEFT,
+                    &mut viewport,
+                )
+            },
+            1
+        );
+        assert_eq!(
+            viewport,
+            NativeBrowserViewport {
+                x: 10.0,
+                y: 20.0,
+                width: 40.0,
+                height: 30.0,
+                visible: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn browser_viewport_rejects_unknown_native_origins() {
+        let mut viewport = NativeBrowserViewport {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0,
+            visible: 1,
+        };
+        assert_eq!(
+            unsafe {
+                kestrel_native_host_browser_viewport_bounds(
+                    100.0,
+                    80.0,
+                    10.0,
+                    20.0,
+                    40.0,
+                    30.0,
+                    1,
+                    2,
+                    &mut viewport,
+                )
+            },
+            0
+        );
+        assert_eq!(viewport, NativeBrowserViewport::default());
+    }
+
+    #[test]
     fn browser_viewport_hides_empty_or_disabled_surfaces() {
         let mut viewport = NativeBrowserViewport::default();
         assert_eq!(
@@ -489,6 +557,7 @@ mod tests {
                     20.0,
                     20.0,
                     1,
+                    NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT,
                     &mut viewport,
                 )
             },
@@ -507,6 +576,7 @@ mod tests {
                     20.0,
                     30.0,
                     0,
+                    NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT,
                     &mut viewport,
                 )
             },
@@ -534,6 +604,7 @@ mod tests {
                     20.0,
                     20.0,
                     1,
+                    NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT,
                     &mut viewport,
                 )
             },
@@ -550,6 +621,7 @@ mod tests {
                     20.0,
                     20.0,
                     1,
+                    NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT,
                     std::ptr::null_mut(),
                 )
             },
