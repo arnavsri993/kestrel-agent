@@ -369,6 +369,7 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			...compileFlags,
 			"-F",
 			paths.frameworks,
+			join(nativeHostRoot, "src", "kestrel_bridge_query_handler.cc"),
 			join(nativeHostRoot, "src", "kestrel_native_host.mm"),
 			join(nativeHostRoot, "src", "kestrel_chromium_desktop.mm"),
 			join(nativeHostRoot, "src", "kestrel_native_run_loop_dispatch.mm"),

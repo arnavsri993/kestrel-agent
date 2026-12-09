@@ -121,6 +121,17 @@ callback object. The app host and its Objective-C++ window integration remain
 macOS-only, so these Rust components do not establish cross-platform desktop
 support.
 
+The Rust CEF lifecycle wrapper enforces one initialization path, permits the
+message loop only after successful initialization, and allows shutdown only
+after initialization. Exit-code lookup is limited to initialization failure.
+Windows and Ubuntu CI exercise these transitions through a C ABI fixture and
+compile the static library; the fixture does not link CEF or validate either
+platform's native window host.
+
+The browser-side bridge query handler is kept in a CEF-only C++ translation
+unit, separate from the Objective-C++ window host. Its URL and subscription
+channel decisions still come from the Rust bridge-policy library.
+
 Use the native lane directly during development:
 
 ```sh
