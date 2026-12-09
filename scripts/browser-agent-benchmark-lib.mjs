@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const BENCHMARK_REPORT_SCHEMA_VERSION = "1.1.0";
+export const BENCHMARK_REPORT_SCHEMA_VERSION = "1.2.0";
 export const BENCHMARK_TRACK_ID = "deterministic-scripted-browser-tools";
 export const BENCHMARK_CATEGORIES = Object.freeze([
 	"research",

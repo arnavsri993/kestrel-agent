@@ -23,6 +23,7 @@ import {
 	BROWSER_AGENT_BENCHMARK_CORPUS_VERSION,
 } from "../benchmarks/browser-agent/corpus-v1.mjs";
 import { BrowserAgentBenchmarkFixture } from "./browser-agent-benchmark-fixture.mjs";
+import { readProcessTreeResidentBytes } from "./browser-agent-process-tree.mjs";
 import {
 	BENCHMARK_REPORT_SCHEMA_VERSION,
 	BENCHMARK_TRACK_ID,
@@ -302,6 +303,16 @@ async function main() {
 	};
 	let fatalError;
 	const benchmarkStarted = performance.now();
+	const performanceMetrics = {
+		launchStartedAt: null,
+		timeToFirstWindowMs: null,
+		timeToFirstUsableTabMs: null,
+		processTreeResidentBytes: {
+			firstWindow: null,
+			firstUsableTab: null,
+			benchmarkCompletion: null,
+		},
+	};
 	try {
 		const origins = await fixture.start();
 		const requireFromDesktop = createRequire(resolve("apps/desktop/package.json"));
@@ -309,6 +320,7 @@ async function main() {
 		const executablePath = packagedExecutable
 			? resolve(packagedExecutable)
 			: requireFromDesktop("electron");
+		performanceMetrics.launchStartedAt = performance.now();
 		application = await electron.launch({
 			executablePath,
 			args: packagedExecutable
@@ -324,6 +336,12 @@ async function main() {
 			},
 		});
 		page = await application.firstWindow();
+		performanceMetrics.timeToFirstWindowMs = Math.round(
+			performance.now() - performanceMetrics.launchStartedAt,
+		);
+		performanceMetrics.processTreeResidentBytes.firstWindow = readProcessTreeResidentBytes(
+			application.process().pid,
+		);
 		page.setDefaultTimeout(30_000);
 		await page.evaluate(() => {
 			localStorage.setItem("kestrel:onboarded", "yes");
@@ -552,6 +570,17 @@ async function main() {
 					throw new Error(
 						`${toolName} was not verified: ${response?.status ?? "no status"}${response?.error ? ` — ${response.error}` : ""}`,
 					);
+				if (
+					toolName === "browser.navigate" &&
+					performanceMetrics.timeToFirstUsableTabMs === null &&
+					performanceMetrics.launchStartedAt !== null
+				) {
+					performanceMetrics.timeToFirstUsableTabMs = Math.round(
+						performance.now() - performanceMetrics.launchStartedAt,
+					);
+					performanceMetrics.processTreeResidentBytes.firstUsableTab =
+						readProcessTreeResidentBytes(application.process().pid);
+				}
 				return response;
 			};
 
@@ -840,6 +869,9 @@ async function main() {
 	} catch (error) {
 		fatalError = error;
 	} finally {
+		performanceMetrics.processTreeResidentBytes.benchmarkCompletion = application
+			? readProcessTreeResidentBytes(application.process().pid)
+			: null;
 		await application?.close().catch(() => undefined);
 		await fixture.close().catch(() => undefined);
 	}
@@ -865,6 +897,19 @@ async function main() {
 			startedAt: startedAt.toISOString(),
 			completedAt: completedAt.toISOString(),
 			durationMs: Math.round(performance.now() - benchmarkStarted),
+			performance: {
+				timeToFirstWindowMs: performanceMetrics.timeToFirstWindowMs,
+				timeToFirstUsableTabMs: performanceMetrics.timeToFirstUsableTabMs,
+				processTreeResidentBytes: performanceMetrics.processTreeResidentBytes,
+				processTreeMemorySampling: {
+					method:
+						platform() === "win32"
+							? "Windows process working-set size"
+							: "POSIX ps RSS in KiB converted to bytes",
+					caveat:
+						"Summing process RSS or working sets may double count shared memory; compare runs on the same OS and runner image.",
+				},
+			},
 			fullCorpus: selected.length === BROWSER_AGENT_BENCHMARK_CORPUS.length,
 			selectedWorkflowCount: selected.length,
 			filters: {

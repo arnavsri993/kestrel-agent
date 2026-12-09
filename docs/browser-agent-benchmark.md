@@ -113,8 +113,10 @@ corepack pnpm benchmark:browser-agent:packaged:arm64 \
 
 The ordinary `verify` path includes the deterministic development track after
 the repository build. macOS CI runs both the development and packaged tracks
-and uploads their JSON reports. The signed release workflow also runs the
-packaged track. These gates do not enable live canaries.
+and uploads their JSON reports. Ubuntu 24.04 and Windows 2022 CI runners also
+run the development track and upload Electron baseline reports. The signed
+release workflow runs the packaged macOS track. These gates do not enable live
+canaries.
 
 ## Report contract
 
@@ -122,6 +124,12 @@ The JSON report includes:
 
 - schema and track identifiers;
 - run ID, timestamps, duration, filters, and whether the full corpus ran;
+- elapsed time from Electron launch to the first window and first verified
+  fixture navigation, plus process-tree resident memory sampled at the first
+  window, first usable browser tab, and benchmark completion. macOS/Linux use
+  summed POSIX RSS; Windows uses summed process working sets. Shared memory may
+  be counted more than once, so memory comparisons should use the same OS and
+  runner image;
 - corpus version, SHA-256, total count, and category counts;
 - Git commit/tree, branch, dirty-worktree state, and a SHA-256 over tracked
   changes plus non-ignored untracked file contents;

@@ -340,3 +340,38 @@ jobs:
             playwright-report/**
           if-no-files-found: warn
           retention-days: 14
+
+  electron-cross-platform-baseline:
+    name: Electron browser-agent baseline (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm build:desktop
+      - name: Run deterministic benchmark on Linux
+        if: ${{ runner.os == 'Linux' }}
+        run: xvfb-run -a corepack pnpm benchmark:browser-agent --report .tmp/browser-agent-benchmark/electron-linux.json
+      - name: Run deterministic benchmark on Windows
+        if: ${{ runner.os == 'Windows' }}
+        run: corepack pnpm benchmark:browser-agent --report .tmp/browser-agent-benchmark/electron-windows.json
+      - name: Upload Electron baseline report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: electron-browser-agent-baseline-${{ matrix.os }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: .tmp/browser-agent-benchmark/*.json
+          if-no-files-found: warn
+          retention-days: 14
