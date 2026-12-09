@@ -202,6 +202,7 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		const beforeApproval = await home.evaluate(() => window.kestrel.request({ type: "browser-get-state" }));
 		assert(beforeApproval.ok, beforeApproval.error);
 		assert(!beforeApproval.browserState.tabs.some(tab => tab.url === pendingExecution.input.input), "The pending action opened a tab before approval.");
+		await allowOnce.scrollIntoViewIfNeeded();
 		await home.screenshot({ path: join(evidence, "native-approved-action-waiting-approval.png") });
 		await allowOnce.click();
 		let approvedRun, pendingApprovalExecution, approvedExecution, pendingApprovalReceipt, approvedReceipt, approvedTab, approvedBrowserState;
