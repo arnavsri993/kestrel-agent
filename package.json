@@ -42,7 +42,7 @@
     "test:chromium-cef-lifecycle": "cargo test --locked --manifest-path apps/native-chromium-host/rust/chromium-cef-lifecycle/Cargo.toml",
     "test:native-profile-reservation-rust": "cargo test --locked --manifest-path apps/native-chromium-host/rust/profile-reservation/Cargo.toml",
     "test:native-bridge-policy": "cargo test --locked --manifest-path apps/native-chromium-host/rust/bridge-policy/Cargo.toml",
-    "test:native-dev-lifecycle": "node --test apps/native-chromium-host/tests/native_dev_lifecycle.test.mjs apps/native-chromium-host/tests/native_core_relay_shutdown.test.mjs apps/native-chromium-host/tests/native_ui_broker_shutdown.test.mjs",
+    "test:native-dev-lifecycle": "node --test apps/native-chromium-host/tests/native_dev_lifecycle.test.mjs apps/native-chromium-host/tests/native_core_relay_shutdown.test.mjs apps/native-chromium-host/tests/native_ui_broker_shutdown.test.mjs apps/native-chromium-host/tests/native_cef_lifecycle.test.mjs",
     "test:chromium-browser-settings": "node scripts/smoke-native-browser-settings.mjs",
     "test:chromium-ui": "vitest run apps/native-chromium-host/resources packages/shared-types/src/renderer-bridge.test.ts packages/shared-types/src/chrome-web-store.test.ts packages/shared-types/src/request-timeouts.test.ts packages/shared-types/src/native-request-frame.test.ts",
     "dev:native-chromium-host": "node scripts/dev-native-chromium-host.mjs",

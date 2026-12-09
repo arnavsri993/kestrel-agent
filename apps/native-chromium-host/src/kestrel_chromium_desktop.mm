@@ -1439,25 +1439,28 @@ int RunKestrelChromiumDesktop(int argc, char** argv, bool default_profile) {
     KestrelDispatchToMainRunLoop(^{ if (termination_active->load(std::memory_order_acquire)) [NSApp terminate:nil]; });
   });
   dispatch_resume(termination);
-  kestrel_cef_run_message_loop();
-  termination_active->store(false,std::memory_order_release);
-  native_core_key_dispatcher.InvalidateOwner(key_owner);
-  const bool transfer_stopped = !desktop_profile_transfer || [desktop_profile_transfer waitForShutdown:15.0];
-  if (!transfer_stopped) std::cerr << "Native transfer worker shutdown could not be confirmed; all profiles were preserved." << std::endl;
-  dispatch_source_cancel(termination);
-  signal(SIGTERM, previous_sigterm);
-  // Native messaging keeps the extension worker alive. End the owned broker
-  // before Chromium teardown, otherwise each can wait for the other's pipe.
-  output.fileHandleForReading.readabilityHandler = nil;
-  if (desktop_broker_input) {
-    @try { [desktop_broker_input closeFile]; } @catch (NSException*) {}
-    desktop_broker_input = nil;
-  }
-  for (int i = 0; broker.running && i < 150; ++i) usleep(100000);
-  if (broker.running) [broker terminate];
-  desktop_client = nullptr;
-  app = nullptr;
-  kestrel_cef_shutdown();
+  bool transfer_stopped = true;
+  std::function<void()> pre_shutdown_cleanup = [&] {
+    termination_active->store(false,std::memory_order_release);
+    native_core_key_dispatcher.InvalidateOwner(key_owner);
+    transfer_stopped = !desktop_profile_transfer || [desktop_profile_transfer waitForShutdown:15.0];
+    if (!transfer_stopped) std::cerr << "Native transfer worker shutdown could not be confirmed; all profiles were preserved." << std::endl;
+    dispatch_source_cancel(termination);
+    signal(SIGTERM, previous_sigterm);
+    // Native messaging keeps the extension worker alive. End the owned broker
+    // before Chromium teardown, otherwise each can wait for the other's pipe.
+    output.fileHandleForReading.readabilityHandler = nil;
+    if (desktop_broker_input) {
+      @try { [desktop_broker_input closeFile]; } @catch (NSException*) {}
+      desktop_broker_input = nil;
+    }
+    for (int i = 0; broker.running && i < 150; ++i) usleep(100000);
+    if (broker.running) [broker terminate];
+    desktop_client = nullptr;
+    app = nullptr;
+  };
+  kestrel_cef_run_message_loop_with_cleanup(
+      KestrelNativeHostPreShutdownCleanup, &pre_shutdown_cleanup);
   desktop_menu_target = nil;
   desktop_profile_transfer = nil;
   return transfer_stopped ? 0 : 1;

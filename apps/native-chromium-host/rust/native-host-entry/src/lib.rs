@@ -173,6 +173,24 @@ pub extern "C" fn kestrel_native_host_cef_shutdown() {
     unsafe { cef_shutdown() }
 }
 
+/// Run the CEF message loop, perform native host cleanup, and then shut CEF down.
+///
+/// # Safety
+/// `cleanup` must be a valid C ABI callback for this call and must not unwind
+/// across the C ABI boundary. `context` must satisfy the callback's contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_cef_run_message_loop_with_cleanup(
+    cleanup: unsafe extern "C" fn(*mut c_void),
+    context: *mut c_void,
+) {
+    // SAFETY: the shared facade preserves the lifecycle's run/cleanup/shutdown order.
+    unsafe { cef_run_message_loop() };
+    // SAFETY: the caller guarantees the callback and context are valid.
+    unsafe { cleanup(context) };
+    // SAFETY: shutdown follows the completed message loop and native cleanup.
+    unsafe { cef_shutdown() };
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kestrel_native_host_external_url_is_allowed(
     bytes: *const u8,
@@ -205,9 +223,7 @@ pub extern "C" fn kestrel_native_host_chromium_startup_policy(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn kestrel_native_host_sandbox_override_allowed(
-    release_build: c_int,
-) -> c_int {
+pub extern "C" fn kestrel_native_host_sandbox_override_allowed(release_build: c_int) -> c_int {
     // SAFETY: the callee reads only this scalar build-mode input.
     unsafe { sandbox_override_allowed(release_build) }
 }
@@ -280,9 +296,7 @@ pub unsafe extern "C" fn kestrel_native_host_profile_reservation_is_current(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn kestrel_native_host_profile_reservation_release(
-    handle: *mut c_void,
-) {
+pub unsafe extern "C" fn kestrel_native_host_profile_reservation_release(handle: *mut c_void) {
     // SAFETY: the handle must have been returned by the acquire function and not released.
     unsafe { profile_reservation_release(handle) }
 }
@@ -290,16 +304,14 @@ pub unsafe extern "C" fn kestrel_native_host_profile_reservation_release(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
     static PROFILE_RELEASED: AtomicBool = AtomicBool::new(false);
+    static LIFECYCLE_ORDER: AtomicU8 = AtomicU8::new(0);
 
     #[test]
     fn launch_mode_preserves_explicit_and_legacy_selector_precedence() {
-        assert_eq!(
-            launch_mode_from_arguments(&[]),
-            LAUNCH_MODE_DEFAULT_SHELL
-        );
+        assert_eq!(launch_mode_from_arguments(&[]), LAUNCH_MODE_DEFAULT_SHELL);
         assert_eq!(
             launch_mode_from_arguments(&[b"--remote-debugging-port=0"]),
             LAUNCH_MODE_DEFAULT_SHELL
@@ -371,13 +383,28 @@ mod tests {
     }
 
     #[unsafe(no_mangle)]
-    extern "C" fn kestrel_cef_run_message_loop() {}
+    extern "C" fn kestrel_cef_run_message_loop() {
+        assert_eq!(
+            LIFECYCLE_ORDER.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire),
+            Ok(0)
+        );
+    }
 
     #[unsafe(no_mangle)]
     extern "C" fn kestrel_cef_quit_message_loop() {}
 
     #[unsafe(no_mangle)]
-    extern "C" fn kestrel_cef_shutdown() {}
+    extern "C" fn kestrel_cef_shutdown() {
+        assert!(matches!(LIFECYCLE_ORDER.swap(3, Ordering::AcqRel), 1 | 2));
+    }
+
+    unsafe extern "C" fn record_native_cleanup(context: *mut c_void) {
+        assert!(context.is_null());
+        assert_eq!(
+            LIFECYCLE_ORDER.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire),
+            Ok(1)
+        );
+    }
 
     #[unsafe(no_mangle)]
     extern "C" fn kestrel_native_external_url_is_allowed(
@@ -468,7 +495,11 @@ mod tests {
 
     #[unsafe(no_mangle)]
     extern "C" fn kestrel_profile_reservation_is_current(handle: *const c_void) -> c_int {
-        if handle.is_null() { 0 } else { 1 }
+        if handle.is_null() {
+            0
+        } else {
+            1
+        }
     }
 
     #[unsafe(no_mangle)]
@@ -479,17 +510,40 @@ mod tests {
     #[test]
     fn lifecycle_calls_forward_through_the_shared_host_surface() {
         assert_eq!(
-            unsafe { kestrel_native_host_cef_execute_process(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()) },
+            unsafe {
+                kestrel_native_host_cef_execute_process(
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
             11
         );
         assert_eq!(
-            unsafe { kestrel_native_host_cef_initialize(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()) },
+            unsafe {
+                kestrel_native_host_cef_initialize(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
             12
         );
         assert_eq!(kestrel_native_host_cef_get_exit_code(), 13);
+        LIFECYCLE_ORDER.store(0, Ordering::Release);
         kestrel_native_host_cef_run_message_loop();
         kestrel_native_host_cef_quit_message_loop();
         kestrel_native_host_cef_shutdown();
+        assert_eq!(LIFECYCLE_ORDER.load(Ordering::Acquire), 3);
+        LIFECYCLE_ORDER.store(0, Ordering::Release);
+        unsafe {
+            kestrel_native_host_cef_run_message_loop_with_cleanup(
+                record_native_cleanup,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(LIFECYCLE_ORDER.load(Ordering::Acquire), 3);
     }
 
     #[test]
@@ -519,11 +573,7 @@ mod tests {
         let mut filter_argv = [argument.as_ptr() as *mut c_char, std::ptr::null_mut()];
         assert_eq!(
             unsafe {
-                kestrel_native_host_filter_sandbox_arguments(
-                    1,
-                    &mut argc,
-                    filter_argv.as_mut_ptr(),
-                )
+                kestrel_native_host_filter_sandbox_arguments(1, &mut argc, filter_argv.as_mut_ptr())
             },
             2
         );
@@ -555,7 +605,10 @@ mod tests {
             kestrel_native_host_profile_reservation_acquire(path.as_ptr(), path.len(), &mut error)
         };
         assert_eq!(error, 23);
-        assert_eq!(unsafe { kestrel_native_host_profile_reservation_is_current(handle) }, 1);
+        assert_eq!(
+            unsafe { kestrel_native_host_profile_reservation_is_current(handle) },
+            1
+        );
         unsafe { kestrel_native_host_profile_reservation_release(handle) };
         assert!(PROFILE_RELEASED.load(Ordering::Acquire));
     }

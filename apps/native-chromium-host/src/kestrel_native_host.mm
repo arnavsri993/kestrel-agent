@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <limits.h>
@@ -75,6 +76,17 @@ static SPUStandardUpdaterController* native_update_controller;
 #include "kestrel_live_extension_control.h"
 #include "kestrel_native_browser_vault.h"
 #include "kestrel_native_run_loop_dispatch.h"
+
+extern "C" void KestrelNativeHostPreShutdownCleanup(void* context) noexcept {
+  auto* cleanup = static_cast<std::function<void()>*>(context);
+  if (!cleanup) std::terminate();
+  try {
+    (*cleanup)();
+  } catch (...) {
+    // No C++ exception may unwind through the Rust C ABI facade.
+    std::terminate();
+  }
+}
 
 @interface KestrelNativeCoreRelay : NSObject
 - (instancetype)initWithProfileRoot:(NSString*)profileRoot
@@ -7272,49 +7284,51 @@ int main(int argc, char* argv[]) {
       });
     });
     dispatch_resume(termination);
-    kestrel_cef_run_message_loop();
-    termination_active->store(false, std::memory_order_release);
-    dispatch_source_cancel(termination);
-    signal(SIGTERM, previous_sigterm);
-    if (live_extension_control) live_extension_control->Shutdown();
-    if (private_chrome_pipe) private_chrome_pipe->Quiesce();
-    if (main_client_owner) {
-      main_client_owner->FinalizeUserBrowserShutdown();
-    }
-    if (native_default_shell && native_profile_transfer) {
-      [native_profile_transfer shutdown];
-      BOOL transfer_shutdown_confirmed =
-          [native_profile_transfer waitForShutdown:15];
-      if (!transfer_shutdown_confirmed) {
-        std::cerr << "KESTREL_NATIVE_PROFILE_TRANSFER_SHUTDOWN_UNCONFIRMED" << std::endl;
-        NSAlert* alert = [[NSAlert alloc] init];
-        alert.messageText = @"Kestrel is finishing a profile operation";
-        alert.informativeText = @"Kestrel will keep this profile locked until its background transfer worker is confirmed stopped. Choose Keep Waiting to continue.";
-        [alert addButtonWithTitle:@"Keep Waiting"];
-        [alert runModal];
-        while (!transfer_shutdown_confirmed) {
-          [[NSRunLoop currentRunLoop]
-              runMode:NSDefaultRunLoopMode
-          beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
-          transfer_shutdown_confirmed =
-              [native_profile_transfer waitForShutdown:15];
-        }
+    std::function<void()> pre_shutdown_cleanup = [&] {
+      termination_active->store(false, std::memory_order_release);
+      dispatch_source_cancel(termination);
+      signal(SIGTERM, previous_sigterm);
+      if (live_extension_control) live_extension_control->Shutdown();
+      if (private_chrome_pipe) private_chrome_pipe->Quiesce();
+      if (main_client_owner) {
+        main_client_owner->FinalizeUserBrowserShutdown();
       }
-      native_profile_transfer = nil;
-    }
-    // The bridge router was removed by a trailing UI task before the message
-    // loop quit. Release every application-owned CEF reference before calling
-    // CefShutdown; CEF rejects ref-count operations after an object destructor
-    // has started, which is easy to trigger when deferred router callbacks are
-    // still owned by the client.
-    main_client_owner = nullptr;
-    extension_workbench_client = nullptr;
-    if (full_renderer_enabled) {
-      CefClearSchemeHandlerFactories();
-      renderer_scheme_factory = nullptr;
-    }
-    app = nullptr;
-    kestrel_cef_shutdown();
+      if (native_default_shell && native_profile_transfer) {
+        [native_profile_transfer shutdown];
+        BOOL transfer_shutdown_confirmed =
+            [native_profile_transfer waitForShutdown:15];
+        if (!transfer_shutdown_confirmed) {
+          std::cerr << "KESTREL_NATIVE_PROFILE_TRANSFER_SHUTDOWN_UNCONFIRMED" << std::endl;
+          NSAlert* alert = [[NSAlert alloc] init];
+          alert.messageText = @"Kestrel is finishing a profile operation";
+          alert.informativeText = @"Kestrel will keep this profile locked until its background transfer worker is confirmed stopped. Choose Keep Waiting to continue.";
+          [alert addButtonWithTitle:@"Keep Waiting"];
+          [alert runModal];
+          while (!transfer_shutdown_confirmed) {
+            [[NSRunLoop currentRunLoop]
+                runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+            transfer_shutdown_confirmed =
+                [native_profile_transfer waitForShutdown:15];
+          }
+        }
+        native_profile_transfer = nil;
+      }
+      // The bridge router was removed by a trailing UI task before the message
+      // loop quit. Release every application-owned CEF reference before CEF
+      // shutdown; CEF rejects ref-count operations after an object destructor
+      // has started, which is easy to trigger when deferred router callbacks
+      // are still owned by the client.
+      main_client_owner = nullptr;
+      extension_workbench_client = nullptr;
+      if (full_renderer_enabled) {
+        CefClearSchemeHandlerFactories();
+        renderer_scheme_factory = nullptr;
+      }
+      app = nullptr;
+    };
+    kestrel_cef_run_message_loop_with_cleanup(
+        KestrelNativeHostPreShutdownCleanup, &pre_shutdown_cleanup);
     live_extension_control.reset();
     if (private_chrome_pipe) private_chrome_pipe->Shutdown();
     private_chrome_pipe.reset();
