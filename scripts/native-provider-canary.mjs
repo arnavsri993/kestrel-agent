@@ -264,11 +264,22 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 		const uiUrl = new URL(home.url());
 		const panel = await nativePanelProbe(endpoint, `${uiUrl.protocol}//${uiUrl.host}`);
 		try {
+			let panelReadyState;
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+				panelReadyState = await panel.taskState();
+				if (panelReadyState.idleComposer && !panelReadyState.busy) break;
+				await delay(100);
+			}
+			assert(
+				panelReadyState?.idleComposer && !panelReadyState.busy,
+				`The native companion must be idle before Home sends its task: ${JSON.stringify(panelReadyState)}`,
+			);
 			const before = completions;
 			await home.locator("#new-tab-chat-input").fill("Complete the native companion canary.");
 			await home.getByRole("button", { name: /^Send message to / }).click();
 			let rendered = false;
 			let idleObservations = 0;
+			let finalObservation;
 			for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
 				const state = await panel.taskState();
 				const sessions = await home.evaluate(() => window.kestrel.request({ type: "runtime-list-sessions" }));
@@ -276,6 +287,18 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 				const task = sessions.sessions?.find(session => session.title === "Complete the native companion canary");
 				const runs = task ? await home.evaluate(sessionId => window.kestrel.request({ type: "runtime-list-runs", sessionId }), task.id) : undefined;
 				const finished = runs?.ok && runs.runs?.some(run => run.status === "completed");
+				finalObservation = {
+					completions: completions - before,
+					providerPaths: requests.map(request => ({ path: request.path, protectedHeader: request.protectedHeader })),
+					sessionTitles: sessions.sessions?.map(session => session.title),
+					matchedTask: Boolean(task),
+					runStatuses: runs?.runs?.map(run => run.status),
+					panelBusy: state.busy,
+					panelIdleComposer: state.idleComposer,
+					panelHasAnswer: state.text.includes(answer),
+					panelHasCompletionMarker: state.text.includes("Task complete"),
+					panelTextTail: state.text.slice(-1_000),
+				};
 				// Streamed answer text can precede persisted completion and the
 				// panel's busy-state cleanup. Start the next task only after both
 				// are observably ready across consecutive UI observations.
@@ -284,7 +307,10 @@ export async function nativeProviderCanary({ settings, home, profile, evidence, 
 				if (idleObservations >= 2) { rendered = true; break; }
 				await delay(100);
 			}
-			assert(rendered, "The Home task must reach and render in Chromium's actual native companion.");
+			assert(
+				rendered,
+				`The Home task must reach and render in Chromium's actual native companion: ${JSON.stringify(finalObservation)}`,
+			);
 			assert.equal(await home.locator("#new-tab-chat-input").inputValue(), "", "Home clears the prompt only after the native panel accepts it.");
 			await writeFile(join(evidence, "native-companion-provider-conversation.png"), await panel.screenshot());
 			receipt.phases.push({ phase: "native-Home-task-handoff-to-Chromium-companion", passed: true, targetId: panel.id });
