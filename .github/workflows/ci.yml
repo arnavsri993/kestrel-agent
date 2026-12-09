@@ -201,6 +201,9 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - name: Build and recover a disposable Agent Core sidecar
         run: corepack pnpm test:agent-core-sidecar
+      - name: Verify native Core relay on Linux
+        if: runner.os == 'Linux'
+        run: corepack pnpm test:native-chromium-core-relay
 
   rust-native-chromium-components:
     name: Rust native Chromium components (${{ matrix.os }})
@@ -208,7 +211,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -226,6 +229,8 @@ jobs:
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/bridge-policy/Cargo.toml
       - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
       - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
+      - name: Compile shared CEF application and window components
+        run: corepack pnpm test:native-cef-portability
       - name: Build cross-platform extension path tests
         run: cmake -S apps/native-chromium-host/tests/portable-paths -B .tmp/native-extension-path-tests
       - run: cmake --build .tmp/native-extension-path-tests --config Release

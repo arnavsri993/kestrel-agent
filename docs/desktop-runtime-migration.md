@@ -236,8 +236,10 @@ replace the host process or complete the Electron retirement.
 The `native-host-entry` static library is built on macOS, Windows, and Linux.
 Its forwarding tests cover the single host-facing ABI, while the Mac package
 link verifies that the CEF host resolves that ABI against the existing policy
-and profile libraries. Windows/Linux still compile the Rust boundary only;
-they do not yet build a Kestrel window or installer.
+and profile libraries. Windows/Linux CI also compiles the shared CEF app,
+bridge, and Views window delegates against SHA-256-pinned official vendor
+headers. These checks cover the common API surface; they still do not build a
+Kestrel window host or installer on either OS.
 
 The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists

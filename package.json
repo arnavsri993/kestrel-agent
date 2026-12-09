@@ -45,6 +45,7 @@
     "test:native-dev-lifecycle": "node --test apps/native-chromium-host/tests/native_dev_lifecycle.test.mjs apps/native-chromium-host/tests/native_core_relay_shutdown.test.mjs apps/native-chromium-host/tests/native_ui_broker_shutdown.test.mjs apps/native-chromium-host/tests/native_cef_lifecycle.test.mjs",
     "test:chromium-browser-settings": "node scripts/smoke-native-browser-settings.mjs",
     "test:chromium-ui": "vitest run apps/native-chromium-host/resources packages/shared-types/src/renderer-bridge.test.ts packages/shared-types/src/chrome-web-store.test.ts packages/shared-types/src/request-timeouts.test.ts packages/shared-types/src/native-request-frame.test.ts",
+    "test:native-cef-portability": "node scripts/test-native-cef-portability.mjs",
     "dev:native-chromium-host": "node scripts/dev-native-chromium-host.mjs",
     "dev:desktop": "node scripts/dev-desktop-runtime.mjs",
     "dev:desktop:electron": "pnpm --filter @kestrel/desktop dev",
