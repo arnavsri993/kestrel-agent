@@ -241,6 +241,24 @@ bridge, and Views window delegates against SHA-256-pinned official vendor
 headers. These checks cover the common API surface; they still do not build a
 Kestrel window host or installer on either OS.
 
+`prepare:native-chromium-runtime` now selects the pinned standard archive for
+Apple Silicon macOS, Windows x64, or Linux x64, streams it through `curl`, and
+checks the official size and SHA-1 together with the pinned SHA-256 before
+extraction. Linux and Windows staging place the CEF `Release` and `Resources`
+files beside the CMake project, matching the layout consumed by `cef-rs`;
+macOS keeps its framework bundle layout. Local Linux x64 staging succeeded and
+the upstream `cefsimple` target built from that staged directory with SHA-256
+`4d7b03d4d5f9066dc66baecdbbcc87b039c0597843ea0670ac00fdc07797b515`. Local
+Linux CEF archive SHA-256 is
+`aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da`.
+Windows x64 staging also succeeded; its archive SHA-256 is
+`8053a019ecee15f7c0bb45bdd5d9a9b2176409fec18b47ce5679181f0ef92e53`, and the
+staged `libcef.dll` is PE32+ x86-64.
+CI is configured to stage the pinned full runtime on native Ubuntu and Windows
+runners and upload the archive manifests. This validates CEF staging and
+bindings only; it does not establish a Kestrel host, window, or installer on
+either OS.
+
 The maintained [`cef-rs` bindings](https://github.com/tauri-apps/cef-rs) remain
 the first candidate for a full Rust host. Their upstream target matrix lists
 Linux, macOS, and Windows on both x86_64 and ARM64. The latest upstream release

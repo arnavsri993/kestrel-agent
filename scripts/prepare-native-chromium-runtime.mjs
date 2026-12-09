@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import {
 	access,
+	mkdtemp,
 	mkdir,
-	readFile,
+	readdir,
 	rename,
 	rm,
+	stat,
 	writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -42,6 +45,20 @@ export const CEF_STANDARD_ARCHIVE_PINS = Object.freeze({
 		sha256: "aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da",
 	}),
 });
+
+const CEF_TARGETS = Object.freeze({
+	"darwin:arm64": "macosarm64",
+	"win32:x64": "windows64",
+	"linux:x64": "linux64",
+});
+
+export function nativeChromiumPlatformForTarget(platform, arch) {
+	const target = CEF_TARGETS[`${platform}:${arch}`];
+	if (!target)
+		throw new Error(`Native Chromium CEF is not pinned for ${platform}/${arch}.`);
+	return target;
+}
+
 export const CEF_PLATFORM = "macosarm64";
 export const CEF_ARCHIVE_PIN = CEF_STANDARD_ARCHIVE_PINS[CEF_PLATFORM];
 export const CEF_ARCHIVE = CEF_ARCHIVE_PIN.archive;
@@ -67,25 +84,64 @@ function assertTemporaryPath(path) {
 		throw new Error("Native Chromium staging must stay in a dedicated .tmp path.");
 }
 
-function hash(bytes) {
-	return createHash("sha256").update(bytes).digest("hex");
+async function digestFile(path) {
+	const sha1 = createHash("sha1");
+	const sha256 = createHash("sha256");
+	for await (const chunk of createReadStream(path)) {
+		sha1.update(chunk);
+		sha256.update(chunk);
+	}
+	return {
+		size: (await stat(path)).size,
+		vendorSha1: sha1.digest("hex"),
+		sha256: sha256.digest("hex"),
+	};
 }
 
-async function downloadArchive(cachePath) {
+async function downloadArchive(cachePath, pin, url) {
 	if (existsSync(cachePath)) {
-		const cached = await readFile(cachePath);
-		if (hash(cached) === CEF_SHA256) return;
+		const cached = await digestFile(cachePath);
+		if (
+			cached.size === pin.size &&
+			cached.vendorSha1 === pin.vendorSha1 &&
+			cached.sha256 === pin.sha256
+		)
+			return;
 		await rm(cachePath, { force: true });
 	}
-	const response = await fetch(CEF_URL.trim(), { redirect: "error" });
-	if (!response.ok)
-		throw new Error(
-			`Could not download pinned CEF runtime (${response.status} ${response.statusText}).`,
-		);
-	const bytes = Buffer.from(await response.arrayBuffer());
-	if (hash(bytes) !== CEF_SHA256)
-		throw new Error("Downloaded CEF runtime checksum did not match the pinned SHA-256.");
-	await writeFile(cachePath, bytes, { mode: 0o644 });
+	const temporaryDirectory = await mkdtemp(join(dirname(cachePath), ".cef-download-"));
+	const temporaryPath = join(temporaryDirectory, pin.archive);
+	try {
+		run("curl", [
+			"--fail",
+			"--silent",
+			"--show-error",
+			"--retry",
+			"3",
+			"--retry-connrefused",
+			"--max-time",
+			"900",
+			"--max-filesize",
+			String(pin.size),
+			"--proto",
+			"=https",
+			"--output",
+			temporaryPath,
+			url,
+		]);
+		const downloaded = await digestFile(temporaryPath);
+		if (
+			downloaded.size !== pin.size ||
+			downloaded.vendorSha1 !== pin.vendorSha1 ||
+			downloaded.sha256 !== pin.sha256
+		)
+			throw new Error("Downloaded CEF runtime size or checksum did not match the official pin.");
+		await rename(temporaryPath, cachePath);
+	} catch (error) {
+		await rm(temporaryDirectory, { recursive: true, force: true });
+		throw error;
+	}
+	await rm(temporaryDirectory, { recursive: true, force: true });
 }
 
 function run(command, arguments_, options = {}) {
@@ -100,50 +156,89 @@ async function assertFile(path, description) {
 	}
 }
 
-export async function prepareNativeChromiumRuntime({ output } = {}) {
-	if (process.platform !== "darwin" || process.arch !== "arm64")
-		throw new Error("The native Chromium runtime can only be prepared on Apple Silicon macOS.");
+export async function prepareNativeChromiumRuntime({
+	output,
+	platform = process.platform,
+	arch = process.arch,
+} = {}) {
+	const cefPlatform = nativeChromiumPlatformForTarget(platform, arch);
+	const pin = CEF_STANDARD_ARCHIVE_PINS[cefPlatform];
+	const cefUrl = `https://cef-builds.spotifycdn.com/${encodeURIComponent(pin.archive)}`;
 	const destination = resolve(
-		output ?? argumentValue("--output") ?? join(temporaryRoot, "native-chromium-runtime"),
+		output ??
+			argumentValue("--output") ??
+			join(temporaryRoot, "native-chromium-runtime", cefPlatform),
 	);
 	assertTemporaryPath(destination);
 	await mkdir(temporaryRoot, { recursive: true });
+	await mkdir(dirname(destination), { recursive: true });
 
 	const cacheDirectory = join(temporaryRoot, "native-chromium-runtime-cache");
-	const archivePath = join(cacheDirectory, CEF_ARCHIVE);
 	await mkdir(cacheDirectory, { recursive: true });
-	await downloadArchive(archivePath);
+	const archivePath = join(cacheDirectory, pin.archive);
+	await downloadArchive(archivePath, pin, cefUrl);
 
 	const staging = join(
 		temporaryRoot,
 		`native-chromium-runtime-stage-${process.pid}-${Date.now()}`,
 	);
 	assertTemporaryPath(staging);
-	const archiveRoot = `cef_binary_${CEF_VERSION}_${CEF_PLATFORM}`;
+	const archiveRoot = `cef_binary_${CEF_VERSION}_${cefPlatform}`;
 	try {
 		await mkdir(staging, { recursive: true });
-		run("/usr/bin/tar", [
+		const selectedPaths = [
+			"Release",
+			...(cefPlatform === "macosarm64" ? [] : ["Resources"]),
+			"include",
+			"libcef_dll",
+			"cmake",
+			"LICENSE.txt",
+			...(cefPlatform === "macosarm64" ? [] : ["CMakeLists.txt", "CREDITS.html"]),
+		].map((path) => `${archiveRoot}/${path}`);
+		run(platform === "darwin" ? "/usr/bin/tar" : "tar", [
 			"-xjf",
 			archivePath,
 			"-C",
 			staging,
 			"--strip-components",
 			"1",
-			`${archiveRoot}/Release`,
-			`${archiveRoot}/include`,
-			`${archiveRoot}/libcef_dll`,
-			`${archiveRoot}/cmake`,
-			`${archiveRoot}/LICENSE.txt`,
+			...selectedPaths,
 		]);
-		await assertFile(
-			join(
-				staging,
-				"Release",
-				"Chromium Embedded Framework.framework",
-				"Chromium Embedded Framework",
-			),
-			"the arm64 Chromium framework",
-		);
+		if (cefPlatform !== "macosarm64") {
+			for (const directory of ["Release", "Resources"]) {
+				const sourceDirectory = join(staging, directory);
+				for (const entry of await readdir(sourceDirectory)) {
+					await rename(join(sourceDirectory, entry), join(staging, entry));
+				}
+				await rm(sourceDirectory, { recursive: true, force: true });
+			}
+		}
+		const runtimeFilesByPlatform = {
+			macosarm64: [
+				[
+					join(
+						staging,
+						"Release",
+						"Chromium Embedded Framework.framework",
+						"Chromium Embedded Framework",
+					),
+					"the Apple Silicon Chromium framework",
+				],
+			],
+			linux64: [
+				[join(staging, "libcef.so"), "the x64 Linux CEF shared library"],
+				[join(staging, "icudtl.dat"), "the Linux ICU data"],
+				[join(staging, "locales"), "the Linux CEF locales"],
+			],
+			windows64: [
+				[join(staging, "libcef.dll"), "the x64 Windows CEF library"],
+				[join(staging, "libcef.lib"), "the Windows CEF import library"],
+				[join(staging, "icudtl.dat"), "the Windows ICU data"],
+				[join(staging, "locales"), "the Windows CEF locales"],
+			],
+		};
+		const runtimeFiles = runtimeFilesByPlatform[cefPlatform];
+		for (const [path, description] of runtimeFiles) await assertFile(path, description);
 		await assertFile(join(staging, "include", "cef_app.h"), "CEF headers");
 		await assertFile(
 			join(staging, "libcef_dll", "CMakeLists.txt"),
@@ -151,9 +246,17 @@ export async function prepareNativeChromiumRuntime({ output } = {}) {
 		);
 		await assertFile(
 			join(staging, "cmake", "cef_macros.cmake"),
-			"CEF macOS helper-bundle build metadata",
+			"CEF helper-bundle build metadata",
 		);
 		await assertFile(join(staging, "LICENSE.txt"), "CEF license");
+		if (cefPlatform !== "macosarm64") {
+			await assertFile(join(staging, "CMakeLists.txt"), "CEF CMake project");
+			await assertFile(join(staging, "CREDITS.html"), "CEF credits");
+		}
+		await writeFile(
+			join(staging, "archive.json"),
+			`${JSON.stringify({ type: "standard", name: pin.archive, sha1: pin.vendorSha1 }, null, 2)}\n`,
+		);
 		await writeFile(
 			join(staging, "runtime-manifest.json"),
 			`${JSON.stringify(
@@ -161,10 +264,12 @@ export async function prepareNativeChromiumRuntime({ output } = {}) {
 					format: 1,
 					cef: {
 						version: CEF_VERSION,
-						platform: CEF_PLATFORM,
-						archive: CEF_ARCHIVE,
-						sha256: CEF_SHA256,
-						source: CEF_URL.trim(),
+						platform: cefPlatform,
+						archive: pin.archive,
+						size: pin.size,
+						vendorSha1: pin.vendorSha1,
+						sha256: pin.sha256,
+						source: cefUrl,
 						license: "LICENSE.txt",
 					},
 				},

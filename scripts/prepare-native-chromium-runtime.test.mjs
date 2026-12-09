@@ -7,6 +7,7 @@ import {
 	CEF_SHA256,
 	CEF_URL,
 	CEF_VERSION,
+	nativeChromiumPlatformForTarget,
 } from "./prepare-native-chromium-runtime.mjs";
 
 it("pins the official Apple Silicon CEF standard archive and verified digest", () => {
@@ -43,4 +44,16 @@ it("pins verified CEF standard runtime archives for all release architectures", 
 			sha256: "aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da",
 		},
 	});
+});
+
+it("selects only the pinned macOS arm64, Windows x64, and Linux x64 CEF runtimes", () => {
+	expect(nativeChromiumPlatformForTarget("darwin", "arm64")).toBe("macosarm64");
+	expect(nativeChromiumPlatformForTarget("win32", "x64")).toBe("windows64");
+	expect(nativeChromiumPlatformForTarget("linux", "x64")).toBe("linux64");
+	expect(() => nativeChromiumPlatformForTarget("linux", "arm64")).toThrow(
+		"Native Chromium CEF is not pinned for linux/arm64.",
+	);
+	expect(() => nativeChromiumPlatformForTarget("win32", "arm64")).toThrow(
+		"Native Chromium CEF is not pinned for win32/arm64.",
+	);
 });

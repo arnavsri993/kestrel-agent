@@ -60,6 +60,7 @@
     "build:core": "pnpm --filter @kestrel/core-service build",
     "build:desktop": "pnpm --filter @kestrel/desktop build",
     "build:website": "pnpm --filter @kestrel/website build",
+    "prepare:native-chromium-runtime": "node scripts/prepare-native-chromium-runtime.mjs",
     "prepare:agent-core-sidecar": "node scripts/prepare-agent-core-sidecar.mjs",
     "build:native-chromium-host": "node scripts/build-native-chromium-host.mjs",
     "package:mac:native": "node scripts/package-native-chromium-macos.mjs",
