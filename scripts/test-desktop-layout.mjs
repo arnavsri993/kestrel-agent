@@ -1486,6 +1486,42 @@ try {
 		"dark",
 		"Kestrel must retain its dark default when no theme preference is saved.",
 	);
+	const addressInput = page.locator("#browser-address-input");
+	await addressInput.focus();
+	await page.keyboard.press("F1");
+	const shortcutsDialog = page.getByRole("dialog", {
+		name: "Keyboard shortcuts",
+		exact: true,
+	});
+	await shortcutsDialog.waitFor();
+	const shortcutsClose = page.getByRole("button", {
+		name: "Close keyboard shortcuts",
+		exact: true,
+	});
+	await shortcutsClose.waitFor();
+	await page.waitForFunction(
+		() =>
+			document.activeElement?.getAttribute("aria-label") ===
+			"Close keyboard shortcuts",
+	);
+	await page.keyboard.press("Tab");
+	assert.equal(
+		await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
+		"Close keyboard shortcuts",
+		"Tab must keep keyboard focus within the shortcuts dialog.",
+	);
+	await page.keyboard.press("Escape");
+	await shortcutsDialog.waitFor({ state: "detached" });
+	assert.equal(
+		await page.evaluate(() => document.activeElement?.id),
+		"browser-address-input",
+		"Closing the shortcuts dialog must return keyboard focus to the address bar.",
+	);
+	assert.equal(
+		await addressInput.evaluate((element) => element.matches(":focus-visible")),
+		true,
+		"Restored keyboard focus must retain a visible focus indication.",
+	);
 	await clickAfterHitTest(
 		page,
 		page.locator("#browser-agent-toggle"),
