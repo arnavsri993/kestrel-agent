@@ -191,7 +191,12 @@ mod tests {
             1
         );
         assert_eq!(
-            unsafe { kestrel_native_bridge_channel_allowed(b"browser-event".as_ptr(), 14) },
+            unsafe {
+                kestrel_native_bridge_channel_allowed(
+                    b"browser-eventx".as_ptr(),
+                    b"browser-eventx".len(),
+                )
+            },
             0
         );
     }
