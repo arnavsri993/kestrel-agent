@@ -234,12 +234,14 @@ integration. This moves more shared host behavior into Rust but does not yet
 replace the host process or complete the Electron retirement.
 
 The `native-host-entry` static library is built on macOS, Windows, and Linux.
-Its forwarding tests cover the single host-facing ABI, while the Mac package
-link verifies that the CEF host resolves that ABI against the existing policy
-and profile libraries. Windows/Linux CI also compiles the shared CEF app,
-bridge, and Views window delegates against SHA-256-pinned official vendor
-headers. These checks cover the common API surface; they still do not build a
-Kestrel window host or installer on either OS.
+Windows/Linux CI links the host facade and all five policy, lifecycle, and
+profile libraries into a C++ probe, then calls the launch, viewport, URL,
+startup, bridge, sandbox, profile, and CEF lifecycle entry points. Stubbed CEF
+C functions let the probe verify cleanup-before-shutdown ordering without
+pretending to start a browser. The same lane compiles the shared CEF app, bridge,
+and Views window delegates against SHA-256-pinned vendor headers. These checks
+verify the common Rust/C++ boundary but still do not build a Kestrel window host
+or installer on either OS.
 
 `prepare:native-chromium-runtime` now selects the pinned standard archive for
 Apple Silicon macOS, Windows x64, or Linux x64, streams it through `curl`, and

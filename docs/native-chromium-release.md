@@ -5636,3 +5636,20 @@ The real-provider workflow, CWS update review, cross-OS native packages and
 installation, signing, upgrade, rollback, and canonical Mac acceptance remain
 outstanding. The first macOS Agent Core sidecar attempt in run `48388298666` was
 cancelled by hosted-runner capacity; its targeted rerun completed successfully.
+
+## Shared Rust/C++ host-entry link probe — 2026-12-10
+
+Extended `test:native-cef-portability` beyond CEF header compilation. It now
+builds the six Rust static libraries, links them into a small C++ executable,
+and calls the shared launch, viewport, URL, startup, sandbox, profile,
+trusted-origin bridge, and CEF lifecycle entry points. The bridge checks allow
+only the exact Kestrel shell document and reject ordinary pages, other
+extensions, subframes, and unregistered channels. Stub CEF API functions let
+the probe verify loop cleanup occurs before shutdown; they do not launch CEF or
+establish a native window.
+
+Local Linux x64 validation passed: pinned CEF 158.0.7 shared app, bridge, and
+window delegates compiled, and the Rust/C++ host-entry link-and-run probe passed
+1/1. The full Kestrel CEF window host, renderer/Core integration, and installer
+remain unimplemented on Windows and Linux. No app or profile was installed or
+changed.

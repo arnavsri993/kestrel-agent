@@ -9,7 +9,16 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cmake = process.env.CMAKE?.trim() || "cmake";
+const cargo = process.env.CARGO?.trim() || "cargo";
 const cefVersion = "158.0.7+g8900448+chromium-158.0.8127.108";
+const rustStaticLibraries = [
+	["native-host-entry", "kestrel_native_host_entry", "KESTREL_RUST_HOST_ENTRY"],
+	["external-url-policy", "kestrel_native_external_url_policy", "KESTREL_RUST_EXTERNAL_URL_POLICY"],
+	["chromium-startup-policy", "kestrel_native_chromium_startup_policy", "KESTREL_RUST_CHROMIUM_STARTUP_POLICY"],
+	["chromium-cef-lifecycle", "kestrel_native_chromium_cef_lifecycle", "KESTREL_RUST_CEF_LIFECYCLE"],
+	["profile-reservation", "kestrel_native_profile_reservation", "KESTREL_RUST_PROFILE_RESERVATION"],
+	["bridge-policy", "kestrel_native_bridge_policy", "KESTREL_RUST_BRIDGE_POLICY"],
+];
 const targets = {
 	linux: {
 		platform: "linux64",
@@ -29,6 +38,7 @@ if (!target || process.arch !== "x64")
 const temporaryRoot = join(root, ".tmp");
 const cacheRoot = join(temporaryRoot, "native-cef-portability-cache");
 const outputRoot = join(temporaryRoot, `native-cef-portability-${process.pid}`);
+const rustTargetRoot = join(temporaryRoot, "native-cef-portability-rust-target");
 const archivePath = join(cacheRoot, target.archive);
 const cefDirectory = `cef_binary_${cefVersion}_${target.platform}_minimal`;
 
@@ -38,8 +48,14 @@ async function sha256(path) {
 	return hash.digest("hex");
 }
 
-function run(command, arguments_) {
-	execFileSync(command, arguments_, { cwd: root, stdio: "inherit" });
+function run(command, arguments_, options = {}) {
+	execFileSync(command, arguments_, { cwd: root, stdio: "inherit", ...options });
+}
+
+function rustStaticLibraryPath(library) {
+	const extension = process.platform === "win32" ? ".lib" : ".a";
+	const prefix = process.platform === "win32" ? "" : "lib";
+	return join(rustTargetRoot, "release", `${prefix}${library}${extension}`);
 }
 
 async function ensureArchive() {
@@ -81,14 +97,26 @@ try {
 	assert.ok(versionHeader.includes("#define CEF_VERSION \"" + cefVersion + "\""),
 		"Extracted CEF headers did not match the pinned version.");
 	await access(join(cefRoot, "include", "cef_app.h"));
+	const cargoArguments = [];
+	for (const [crate, library, variable] of rustStaticLibraries) {
+		run(cargo, [
+			"build", "--locked", "--release", "--manifest-path",
+			join(root, "apps", "native-chromium-host", "rust", crate, "Cargo.toml"),
+		], { env: { ...process.env, CARGO_TARGET_DIR: rustTargetRoot } });
+		const libraryPath = rustStaticLibraryPath(library);
+		await access(libraryPath);
+		cargoArguments.push(`-D${variable}=${libraryPath}`);
+	}
 	const buildRoot = join(outputRoot, "build");
 	run(cmake, [
 		"-S", join(root, "apps", "native-chromium-host", "tests", "cef-portability"),
 		"-B", buildRoot,
 		`-DCEF_ROOT=${cefRoot}`,
+		...cargoArguments,
 	]);
 	run(cmake, ["--build", buildRoot, "--config", "Release", "--parallel", "2"]);
-	console.log(`Pinned CEF ${cefVersion} shared app, bridge, and window delegates compile on ${process.platform} x64.`);
+	run("ctest", ["--test-dir", buildRoot, "-C", "Release", "--output-on-failure"]);
+	console.log(`Pinned CEF ${cefVersion} shared app and window delegates compile, and the Rust/C++ host-entry link probe passes on ${process.platform} x64.`);
 } finally {
 	await rm(outputRoot, { recursive: true, force: true });
 }
