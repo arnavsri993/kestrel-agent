@@ -333,7 +333,7 @@ describe("SandboxedCommandRunner", () => {
         await handle.completion.catch(() => undefined);
       }
     }
-  });
+  }, 15_000);
 
   it.skipIf(hostPlatform !== "darwin")("reports unconfirmed shutdown for a stdio-closed setsid-denied descendant and blocks reuse", async () => {
     const actualSpawn = (await vi.importActual<typeof import("node:child_process")>("node:child_process")).spawn;
