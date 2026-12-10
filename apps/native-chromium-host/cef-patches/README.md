@@ -8,7 +8,7 @@ verified replacement for the installed app. `manifest.json` pins CEF
 SHA256 digests, and records the exact original-file SHA256 values used to check
 application. Seven bounded original files are needed for the apply fixture.
 
-## Chromium security freshness check (2026-12-09)
+## Chromium security freshness check (2026-12-10)
 
 The official CEF build index lists CEF `158.0.7+g8900448` with Chromium
 `158.0.8127.108` for macOS arm64, Windows x64, and Linux x64. Google promoted
@@ -18,6 +18,11 @@ available public CEF stable index has no CEF 159 build, and this check does not
 map every Chrome 159 fix to the CEF 158 branch. Recheck this pin before shipment
 and complete that advisory mapping; the custom framework still needs a full
 rebuild and runtime verification.
+
+CI runs `corepack pnpm check:native-cef-freshness` against the official index
+for all three release targets and fails if any target publishes a newer stable
+CEF package. This guards against a stale pin; it does not replace the per-advisory
+Chrome security review or verify the custom vault patches in a rebuilt framework.
 
 Sources: [CEF build index](https://cef-builds.spotifycdn.com/index.json),
 [Chrome 159 stable release note](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html).
