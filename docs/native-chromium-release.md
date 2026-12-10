@@ -5696,3 +5696,14 @@ is for Electron only; the native candidate has not been measured under that
 workload. CEF 158's Chromium 158 security-advisory gap, real provider workflow,
 production vault, Store version upgrade, signed update/rollback, all three OS
 installations, and canonical Mac cutover remain open.
+
+## CEF freshness recheck — 2026-12-10
+
+`corepack pnpm check:native-cef-freshness` passed against the official CEF build
+index for all three release targets. It confirms that the latest published
+standard packages remain CEF `158.0.7+g8900448` / Chromium `158.0.8127.108`
+for macOS arm64, Windows x64, and Linux x64. This confirms the pinned version
+is the latest official CEF package; it does not close the one-milestone gap to
+Chrome Stable 159 or establish which Stable security fixes have been
+backported. Keep the Chromium advisory gap release-blocking until a newer CEF
+package or advisory-specific backport evidence is available.
