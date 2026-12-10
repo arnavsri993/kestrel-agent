@@ -4,10 +4,10 @@
    When the main process enables NSVisualEffectView vibrancy on a shell
    window, the preload marks <html data-kestrel-material="native"> before
    first paint. Only the tab bars let the real OS material through. Navigation
-   rails, the toolbar, and bookmarks use a solid soft charcoal gray, while
-   every content surface keeps painting the opaque graphite
-   canvas. Windows/Linux and the overlay windows never get the attribute, so
-   their rendering is untouched.
+   rails and the toolbar retain a soft charcoal treatment, bookmarks follow
+   the selected theme, and content surfaces paint the opaque theme canvas.
+   Windows/Linux and overlay windows never get the attribute, so their
+   rendering is untouched.
    ========================================================================== */
 
 /* The web content must stop painting the window background so AppKit's
@@ -26,9 +26,16 @@
 /* Keep navigation and page controls calm and independent of the wallpaper. */
 :root[data-kestrel-material="native"] .kestrel-sidebar,
 :root[data-kestrel-material="native"] .agent-sidebar,
-:root[data-kestrel-material="native"] .browser-toolbar,
-:root[data-kestrel-material="native"] .browser-bookmarks-bar {
+:root[data-kestrel-material="native"] .browser-toolbar {
 	background: #252628;
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+}
+
+/* The bookmarks shelf shares the selected page canvas so its labels remain
+   legible in both themes, including when AppKit material is enabled. */
+:root[data-kestrel-material="native"] .browser-bookmarks-bar {
+	background: var(--canvas);
 	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
 }

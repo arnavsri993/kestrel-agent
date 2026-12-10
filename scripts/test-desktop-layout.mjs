@@ -1732,6 +1732,13 @@ try {
 		() => document.documentElement.dataset.theme === "light",
 	);
 	assert.equal(
+		await page.locator(".browser-bookmarks-bar").evaluate((element) =>
+			getComputedStyle(element).backgroundColor,
+		),
+		"rgb(243, 244, 246)",
+		"The native bookmarks shelf must follow the light theme after reload.",
+	);
+	assert.equal(
 		await page.evaluate(() =>
 			getComputedStyle(document.documentElement)
 				.getPropertyValue("--canvas")
