@@ -14,9 +14,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
     EqualSid, GetAce, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
-    IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerSid, WinLocalSystemSid,
-    ACCESS_ALLOWED_ACE, ACE_HEADER, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-    TOKEN_QUERY, TOKEN_USER,
+    IsValidAcl, IsValidSecurityDescriptor, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid,
+    WinCreatorOwnerSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER,
+    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, GetFileInformationByHandle, GetFileSizeEx, LockFileEx, BY_HANDLE_FILE_INFORMATION,
@@ -257,7 +257,9 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     let mut descriptor_dacl = null_mut();
     let mut dacl_defaulted = 0;
     let descriptor_valid = unsafe {
-        GetSecurityDescriptorOwner(descriptor, &mut descriptor_owner, &mut owner_defaulted) != 0
+        IsValidSecurityDescriptor(descriptor) != 0
+            && GetSecurityDescriptorOwner(descriptor, &mut descriptor_owner, &mut owner_defaulted)
+                != 0
             && GetSecurityDescriptorDacl(
                 descriptor,
                 &mut dacl_present,
@@ -265,12 +267,15 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                 &mut dacl_defaulted,
             ) != 0
     };
+    let dacl_valid = descriptor_valid
+        && dacl_present != 0
+        && !descriptor_dacl.is_null()
+        && unsafe { IsValidAcl(descriptor_dacl) != 0 };
     let mut safe = descriptor_valid
         && !owner.is_null()
         && !user.is_null()
         && trusted_owner_sid(owner, user)
-        && dacl_present != 0
-        && !descriptor_dacl.is_null();
+        && dacl_valid;
 
     #[cfg(test)]
     if !safe {
@@ -282,6 +287,8 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     }
 
     if safe {
+        // SAFETY: GetSecurityInfo owns this descriptor until LocalFree, the
+        // descriptor API returned this DACL, and IsValidAcl validated it.
         let count = unsafe { (*descriptor_dacl).AceCount };
         for index in 0..count {
             let mut ace_pointer = null_mut();
@@ -291,10 +298,14 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                 safe = false;
                 break;
             }
+            // SAFETY: IsValidAcl validated the ACE table and GetAce succeeded
+            // for this index in the DACL's validated AceCount.
             let header = unsafe { &*ace_pointer.cast::<ACE_HEADER>() };
             match header.AceType {
                 ACCESS_DENIED_ACE_TYPE => {}
                 ACCESS_ALLOWED_ACE_TYPE => {
+                    // SAFETY: the validated ACL identifies this entry as an
+                    // ACCESS_ALLOWED_ACE and GetAce returned its storage.
                     let ace = unsafe { &*ace_pointer.cast::<ACCESS_ALLOWED_ACE>() };
                     let sid = std::ptr::addr_of!(ace.SidStart).cast_mut().cast();
                     if !trusted_sid(sid, user) {
@@ -566,7 +577,7 @@ pub unsafe fn release(handle: *mut c_void) {
 #[cfg(test)]
 mod tests {
     use super::{acquire, current_user_token_information, lock_file_path, user_sid, wide_path};
-    use crate::ERROR_BUSY;
+    use crate::{ERROR_BUSY, ERROR_UNSAFE};
     use std::fs;
     use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
@@ -648,6 +659,22 @@ mod tests {
         assert_eq!(status, 0, "set private test DACL");
     }
 
+    fn set_null_dacl(path: &Path) {
+        let wide_path = wide_path(path).expect("encode null-DACL test path");
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        assert_eq!(status, 0, "set permissive null DACL");
+    }
+
     impl Drop for TestTree {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
@@ -668,6 +695,15 @@ mod tests {
         assert_eq!(acquire(path).err(), Some(ERROR_BUSY));
         drop(first);
         assert!(acquire(path).expect("reacquire after drop").is_current());
+    }
+
+    #[test]
+    fn rejects_a_null_dacl_that_grants_access_to_everyone() {
+        let tree = TestTree::new();
+        let profile = tree.profile();
+        set_null_dacl(&profile);
+
+        assert_eq!(acquire(path_bytes(&profile)).err(), Some(ERROR_UNSAFE));
     }
 
     #[test]
