@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - codex/chromium-release
 
 permissions:
   contents: read
