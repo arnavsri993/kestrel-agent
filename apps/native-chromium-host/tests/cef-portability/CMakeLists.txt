@@ -62,8 +62,9 @@ target_link_libraries(kestrel_native_host_entry_link_probe PRIVATE
   "${KESTREL_RUST_BRIDGE_POLICY}")
 
 if(WIN32)
+  # Rust std's Windows PAL imports the NT file and process primitives.
   target_link_libraries(kestrel_native_host_entry_link_probe PRIVATE
-    bcrypt advapi32 userenv ws2_32)
+    bcrypt advapi32 userenv ws2_32 ntdll)
 elseif(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(kestrel_native_host_entry_link_probe PRIVATE
