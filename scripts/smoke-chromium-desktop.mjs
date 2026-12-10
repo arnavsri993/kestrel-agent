@@ -72,7 +72,7 @@ const formatter='abajclegnhjlfheolalnedcldemagkmc';
 // JSON Formatter exercises a real MV3 content script. Use the official uBO
 // Lite Store package for separate background-worker and action-popup probes.
 const actionExtension='ddkjiahejlhfcafbddmgiahcphecmpfh';
-receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[],performance:{commit:process.env.GITHUB_SHA??null,platform:{os:process.platform,arch:process.arch,osRelease:release()},workload:'Fresh disposable profile; Kestrel Home and Core are started; a conversation is created; then the native renderer opens one loopback page in a visible user tab.',timeToFirstWindowMs:null,timeToFirstUsableTabMs:null,processTreeResidentBytes:{firstWindow:null,firstUsableTab:null},samplingMethod:'Sum POSIX ps RSS in KiB converted to bytes at the native window-ready and first loaded browser-tab milestones.',caveat:'Compare startup and first-loaded-page timings with the packaged Electron browser-agent benchmark from the same OS runner image. The app automation transport differs; summed RSS can double count shared pages.'}};
+ receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[],performance:{commit:process.env.GITHUB_SHA??null,platform:{os:process.platform,arch:process.arch,osRelease:release()},workload:'Fresh disposable profile; Kestrel Home and Core are started; a conversation is created; then the native renderer opens one loopback page in a visible user tab.',timeToFirstWindowMs:null,timeToFirstUsableTabMs:null,processTreeResidentBytes:{firstWindow:null,firstUsableTab:null},samplingMethod:'Sum POSIX ps RSS in KiB converted to bytes when KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY confirms the native window was presented and at the first loaded browser-tab milestone.',caveat:'Compare startup and first-loaded-page timings with the packaged Electron browser-agent benchmark from the same OS runner image. The app automation transport differs; summed RSS can double count shared pages.'}};
 const jsonFixture={source:'kestrel-native-canary',nested:{installedExtensionRuns:true},values:[1,2,3]};
 const isolationFixtures=createIsolationFixtures();
 const isolatedDownloadFixtures=createIsolatedDownloadFixtures();
@@ -103,7 +103,8 @@ let savedSession,providerEvidence,workspaceEvidence,codexEvidence;
 function observeStartupMilestones(){
  if(launchStartedAt===undefined||!receipt)return;
  const observedAt=performance.now();
- if(receipt.performance.timeToFirstWindowMs===null&&output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')){
+ const windowReady=output.match(/KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY pid=(\d+) window=(\d+)/);
+ if(receipt.performance.timeToFirstWindowMs===null&&windowReady&&Number(windowReady[1])===child.pid){
   receipt.performance.timeToFirstWindowMs=Math.round(observedAt-launchStartedAt);
   receipt.performance.processTreeResidentBytes.firstWindow=readProcessTreeResidentBytes(child.pid);
  }
@@ -826,7 +827,7 @@ try{
  receipt.fixtureStorage=storageEvidence;
  receipt.candidateSha256After=await candidateDigest(app);
  assert.equal(receipt.candidateSha256After,receipt.candidateSha256,'The candidate bundle changed during native desktop verification.');
- assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,'Native window readiness timing was not captured.');
+ assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,`Native window readiness timing was not captured (main-window-presented=${output.includes('KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY')}, host-ready=${output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')}).`);
  assert(Number.isSafeInteger(receipt.performance.timeToFirstUsableTabMs)&&receipt.performance.timeToFirstUsableTabMs>0,'Native first-tab timing was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstWindow)&&receipt.performance.processTreeResidentBytes.firstWindow>0,'Native first-window process-tree RSS was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstUsableTab)&&receipt.performance.processTreeResidentBytes.firstUsableTab>0,'Native first-tab process-tree RSS was not captured.');
