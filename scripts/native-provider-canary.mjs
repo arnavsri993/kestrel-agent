@@ -10,9 +10,30 @@ export const nativeProviderCanaryModel = "native-canary";
 
 export function nativeApprovedBrowserActionToolCallSse(actionUrl) {
 	const eventId = "native-approved-browser-action";
+	const toolArguments = JSON.stringify({ input: actionUrl });
+	const toolFunction = {
+		name: "browser.open-tab",
+		["arguments"]: toolArguments,
+	};
+	const toolCall = {
+		index: 0,
+		id: "native-approved-browser-action-call",
+		type: "function",
+		["function"]: toolFunction,
+	};
+	const firstEvent = {
+		id: eventId,
+		model: nativeProviderCanaryModel,
+		choices: [{ delta: { tool_calls: [toolCall] } }],
+	};
+	const finalEvent = {
+		id: eventId,
+		model: nativeProviderCanaryModel,
+		choices: [{ delta: {}, finish_reason: "tool_calls" }],
+	};
 	return [
-		`data: ${JSON.stringify({ id: eventId, model: nativeProviderCanaryModel, choices: [{ delta: { tool_calls: [{ index: 0, id: "native-approved-browser-action-call", type: "function", function: { name: "browser.open-tab", arguments: JSON.stringify({ input: actionUrl }) } }] } }] })}`,
-		`data: ${JSON.stringify({ id: eventId, model: nativeProviderCanaryModel, choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+		`data: ${JSON.stringify(firstEvent)}`,
+		`data: ${JSON.stringify(finalEvent)}`,
 		"data: [DONE]",
 	].join("\n\n") + "\n\n";
 }
