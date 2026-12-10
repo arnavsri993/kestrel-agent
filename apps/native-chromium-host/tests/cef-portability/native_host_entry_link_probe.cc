@@ -4,6 +4,7 @@
 #include "kestrel_native_launch_policy.h"
 #include "kestrel_native_sandbox_policy.h"
 #include "kestrel_native_window_layout.h"
+#include "kestrel_native_window_lifecycle.h"
 
 #include <cstring>
 #include <cstdlib>
@@ -34,6 +35,17 @@ int main(int argc, char* argv[]) {
         kKestrelNativeLaunchDefaultShell);
   Check(kestrel_native_host_window_coordinate_origin() ==
         KESTREL_NATIVE_WINDOW_ORIGIN_TOP_LEFT);
+
+  auto* window_lifecycle = kestrel_native_host_window_lifecycle_create();
+  Check(window_lifecycle != nullptr);
+  Check(kestrel_native_host_window_lifecycle_opened(window_lifecycle) == 1);
+  Check(kestrel_native_host_window_lifecycle_opened(window_lifecycle) == 0);
+  Check(kestrel_native_host_window_lifecycle_begin_close(window_lifecycle) == 1);
+  Check(kestrel_native_host_window_lifecycle_begin_close(window_lifecycle) == 1);
+  Check(kestrel_native_host_window_lifecycle_destroyed(window_lifecycle) == 1);
+  Check(kestrel_native_host_window_lifecycle_destroyed(window_lifecycle) == 0);
+  kestrel_native_host_window_lifecycle_release(window_lifecycle);
+  Check(kestrel_native_host_window_lifecycle_opened(nullptr) == 0);
 
   KestrelNativeBrowserViewport viewport{};
   Check(kestrel_native_host_browser_viewport_bounds(

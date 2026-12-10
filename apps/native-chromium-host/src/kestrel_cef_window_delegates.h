@@ -6,6 +6,7 @@
 
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
+#include "kestrel_native_window_lifecycle.h"
 
 CefRefPtr<CefBrowserViewDelegate> CreateKestrelAlloyBrowserViewDelegate();
 CefRefPtr<CefBrowserViewDelegate> CreateKestrelChromeBrowserViewDelegate();
@@ -24,6 +25,7 @@ class KestrelWindowDelegate final : public CefWindowDelegate {
       WindowDestroyed on_window_destroyed,
       WindowAction on_layout_changed,
       WindowAction on_extension_window_shown);
+  ~KestrelWindowDelegate() override;
 
   cef_runtime_style_t GetWindowRuntimeStyle() override;
   void OnWindowCreated(CefRefPtr<CefWindow> window) override;
@@ -41,6 +43,7 @@ class KestrelWindowDelegate final : public CefWindowDelegate {
   WindowDestroyed on_window_destroyed_;
   WindowAction on_layout_changed_;
   WindowAction on_extension_window_shown_;
+  KestrelNativeWindowLifecycle* window_lifecycle_;
 
   IMPLEMENT_REFCOUNTING(KestrelWindowDelegate);
 };

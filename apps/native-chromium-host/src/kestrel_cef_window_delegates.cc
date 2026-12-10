@@ -54,7 +54,14 @@ KestrelWindowDelegate::KestrelWindowDelegate(
       on_window_created_(std::move(on_window_created)),
       on_window_destroyed_(std::move(on_window_destroyed)),
       on_layout_changed_(std::move(on_layout_changed)),
-      on_extension_window_shown_(std::move(on_extension_window_shown)) {}
+      on_extension_window_shown_(std::move(on_extension_window_shown)),
+      window_lifecycle_(kestrel_native_host_window_lifecycle_create()) {}
+
+KestrelWindowDelegate::~KestrelWindowDelegate() {
+  if (window_lifecycle_) {
+    kestrel_native_host_window_lifecycle_release(window_lifecycle_);
+  }
+}
 
 cef_runtime_style_t KestrelWindowDelegate::GetWindowRuntimeStyle() {
   return chrome_extension_window_ ? CEF_RUNTIME_STYLE_CHROME
@@ -62,6 +69,12 @@ cef_runtime_style_t KestrelWindowDelegate::GetWindowRuntimeStyle() {
 }
 
 void KestrelWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
+  if (!kestrel_native_host_window_lifecycle_opened(window_lifecycle_)) {
+    std::cerr << "KESTREL_NATIVE_CHROMIUM_WINDOW_LIFECYCLE_OPEN_FAILED"
+              << std::endl;
+    window->Close();
+    return;
+  }
   if (on_window_created_) on_window_created_(window);
   const cef_runtime_style_t expected_style =
       chrome_extension_window_ ? CEF_RUNTIME_STYLE_CHROME
@@ -106,6 +119,12 @@ void KestrelWindowDelegate::OnWindowCreated(CefRefPtr<CefWindow> window) {
 }
 
 void KestrelWindowDelegate::OnWindowDestroyed(CefRefPtr<CefWindow>) {
+  if (!kestrel_native_host_window_lifecycle_destroyed(window_lifecycle_)) {
+    std::cerr << "KESTREL_NATIVE_CHROMIUM_WINDOW_LIFECYCLE_DESTROY_FAILED"
+              << std::endl;
+  }
+  kestrel_native_host_window_lifecycle_release(window_lifecycle_);
+  window_lifecycle_ = nullptr;
   if (on_window_destroyed_) on_window_destroyed_();
 }
 
@@ -118,7 +137,13 @@ void KestrelWindowDelegate::OnLayoutChanged(CefRefPtr<CefView>,
 
 bool KestrelWindowDelegate::CanClose(CefRefPtr<CefWindow>) {
   CefRefPtr<CefBrowser> browser = browser_view_->GetBrowser();
-  return !browser || browser->GetHost()->TryCloseBrowser();
+  if (browser && !browser->GetHost()->TryCloseBrowser()) return false;
+  if (!kestrel_native_host_window_lifecycle_begin_close(window_lifecycle_)) {
+    std::cerr << "KESTREL_NATIVE_CHROMIUM_WINDOW_LIFECYCLE_CLOSE_FAILED"
+              << std::endl;
+    return false;
+  }
+  return true;
 }
 
 CefSize KestrelWindowDelegate::GetPreferredSize(CefRefPtr<CefView>) {

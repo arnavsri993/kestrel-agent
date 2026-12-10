@@ -2,12 +2,151 @@
 
 use std::ffi::{c_void, CStr};
 use std::os::raw::{c_char, c_int};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const LAUNCH_MODE_LEGACY: u32 = 0;
 pub const LAUNCH_MODE_EXPLICIT_DESKTOP: u32 = 1;
 pub const LAUNCH_MODE_DEFAULT_SHELL: u32 = 2;
 pub const NATIVE_WINDOW_ORIGIN_TOP_LEFT: c_int = 0;
 pub const NATIVE_WINDOW_ORIGIN_BOTTOM_LEFT: c_int = 1;
+
+const WINDOW_PENDING: u8 = 0;
+const WINDOW_OPEN: u8 = 1;
+const WINDOW_CLOSING: u8 = 2;
+const WINDOW_DESTROYED: u8 = 3;
+
+/// Rust-owned lifecycle state shared by all native CEF window adapters.
+///
+/// Platform code creates this handle before asking CEF to open a window, then
+/// reports CEF's real callbacks through the exported functions below.
+pub struct KestrelNativeWindowLifecycle {
+    state: AtomicU8,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kestrel_native_host_window_lifecycle_create() -> *mut KestrelNativeWindowLifecycle
+{
+    Box::into_raw(Box::new(KestrelNativeWindowLifecycle {
+        state: AtomicU8::new(WINDOW_PENDING),
+    }))
+}
+
+/// Record the CEF window's successful creation callback.
+///
+/// # Safety
+/// `lifecycle` must be null or a live handle returned by
+/// `kestrel_native_host_window_lifecycle_create` that has not been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_window_lifecycle_opened(
+    lifecycle: *mut KestrelNativeWindowLifecycle,
+) -> c_int {
+    if lifecycle.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees this is a live Rust-created handle.
+    let state = unsafe { &(*lifecycle).state };
+    if state
+        .compare_exchange(
+            WINDOW_PENDING,
+            WINDOW_OPEN,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Record that CEF has approved closing the native window.
+///
+/// Repeated close requests are accepted while closing. A pending or destroyed
+/// window cannot begin closing.
+///
+/// # Safety
+/// `lifecycle` must be null or a live handle returned by
+/// `kestrel_native_host_window_lifecycle_create` that has not been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_window_lifecycle_begin_close(
+    lifecycle: *mut KestrelNativeWindowLifecycle,
+) -> c_int {
+    if lifecycle.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees this is a live Rust-created handle.
+    let state = unsafe { &(*lifecycle).state };
+    loop {
+        match state.load(Ordering::Acquire) {
+            WINDOW_OPEN => {
+                if state
+                    .compare_exchange(
+                        WINDOW_OPEN,
+                        WINDOW_CLOSING,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    return 1;
+                }
+            }
+            WINDOW_CLOSING => return 1,
+            _ => return 0,
+        }
+    }
+}
+
+/// Record CEF's final native window destruction callback.
+///
+/// # Safety
+/// `lifecycle` must be null or a live handle returned by
+/// `kestrel_native_host_window_lifecycle_create` that has not been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_window_lifecycle_destroyed(
+    lifecycle: *mut KestrelNativeWindowLifecycle,
+) -> c_int {
+    if lifecycle.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees this is a live Rust-created handle.
+    let state = unsafe { &(*lifecycle).state };
+    loop {
+        let current = state.load(Ordering::Acquire);
+        match current {
+            WINDOW_OPEN | WINDOW_CLOSING => {
+                if state
+                    .compare_exchange(
+                        current,
+                        WINDOW_DESTROYED,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    return 1;
+                }
+            }
+            _ => return 0,
+        }
+    }
+}
+
+/// Release a lifecycle handle after the CEF window adapter no longer uses it.
+///
+/// # Safety
+/// `lifecycle` must be null or a live handle returned by
+/// `kestrel_native_host_window_lifecycle_create` that has not been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kestrel_native_host_window_lifecycle_release(
+    lifecycle: *mut KestrelNativeWindowLifecycle,
+) {
+    if !lifecycle.is_null() {
+        // SAFETY: the caller guarantees unique ownership of a live Rust handle.
+        drop(unsafe { Box::from_raw(lifecycle) });
+    }
+}
 
 /// Return the coordinate origin used by native child views on this target.
 /// AppKit uses a bottom-left origin; Windows and GTK use top-left coordinates.
@@ -646,6 +785,49 @@ mod tests {
                     std::ptr::null_mut(),
                 )
             },
+            0
+        );
+    }
+
+    #[test]
+    fn native_window_lifecycle_requires_open_close_and_destroy_order() {
+        let lifecycle = kestrel_native_host_window_lifecycle_create();
+        assert!(!lifecycle.is_null());
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_begin_close(lifecycle) },
+            0
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_destroyed(lifecycle) },
+            0
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_opened(lifecycle) },
+            1
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_opened(lifecycle) },
+            0
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_begin_close(lifecycle) },
+            1
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_begin_close(lifecycle) },
+            1
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_destroyed(lifecycle) },
+            1
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_destroyed(lifecycle) },
+            0
+        );
+        unsafe { kestrel_native_host_window_lifecycle_release(lifecycle) };
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_opened(std::ptr::null_mut()) },
             0
         );
     }
