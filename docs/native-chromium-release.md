@@ -7,6 +7,26 @@ from a private first-party MV3 extension. The agent companion uses Chromium's
 side panel. There is no AppKit window reparenting, clipped duplicate shell, or
 Electron process in this path.
 
+## Chromium security currency — 2026-12-10
+
+The [official CEF build index](https://cef-builds.spotifycdn.com/index.json)
+currently lists CEF `158.0.7` / Chromium
+`158.0.8127.108` as the latest stable package for macOS arm64, Windows x64 and
+Linux x64. Google's [December 8 desktop Stable update](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html)
+promoted Chrome `159.0.8154.58` on Linux and `159.0.8154.59` on Windows and
+macOS. Its release notes report 273 security fixes, including 6 Critical and
+100 High CVE entries, among them Critical CVE-2026-147933 (ANGLE buffer
+overflow) and High CVE-2026-147961 (Autofill incorrect authorization).
+
+`corepack pnpm check:native-cef-freshness` compares the pinned CEF Chromium
+version with those desktop Stable versions and fails closed while it lags. A
+Developer ID release build applies the same check to its reviewed CEF runtime.
+This is a release blocker: the official CEF package is behind the current
+Chromium security release, and the CEF index does not provide an advisory
+backport map. Refresh the CEF runtime and repeat the advisory, sandbox, and
+packaged-app checks before shipping. This check does not upgrade an installed
+app or touch a profile.
+
 ## Current Store and app status — 2026-12-05
 
 The official [uBlock Origin Lite listing](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) reports version `2026.1127.1828`, updated December 1. The older retained generated Store checkpoints no longer have their temporary profile directories, so they cannot be resumed for a version-upgrade check.

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CEF_VERSION } from "./prepare-native-chromium-runtime.mjs";
 import {
+	latestStableDesktopChromeRelease,
 	latestStableCefForPlatform,
 	REQUIRED_CEF_PLATFORMS,
+	verifyNativeCefSecurityCurrency,
 	verifyNativeCefFreshness,
 } from "./check-native-cef-freshness.mjs";
 
@@ -50,6 +52,31 @@ function buildIndex({ stableVersion = CEF_VERSION, stableChromium = "158.0.8127.
 	);
 }
 
+function buildChromeFeed({
+	linuxVersion = "159.0.8154.58",
+	windowsMacVersion = "159.0.8154.59",
+	securityFixCount = 273,
+} = {}) {
+	return {
+		feed: {
+			entry: [
+				{
+					title: { $t: "Stable Channel Update for Desktop" },
+					published: { $t: "2026-12-01T20:08:25Z" },
+					content: { $t: "Chrome 158.0.8127.100 (Linux)" },
+				},
+				{
+					title: { $t: "Stable Channel Update for Desktop" },
+					published: { $t: "2026-12-08T20:08:25Z" },
+					content: {
+						$t: `<p>Chrome ${linuxVersion} (Linux)&nbsp; ${linuxVersion}/.${windowsMacVersion.split(".").at(-1)}&nbsp; Windows/Mac</p><p>This update includes ${securityFixCount} security fixes.</p><p>Critical CVE-2026-147933</p><p>High CVE-2026-148031</p>`,
+					},
+				},
+			],
+		},
+	};
+}
+
 describe("native CEF freshness gate", () => {
 	it("accepts the current checksummed stable package for every supported target", () => {
 		const checked = verifyNativeCefFreshness(buildIndex());
@@ -89,5 +116,58 @@ describe("native CEF freshness gate", () => {
 	it("rejects inconsistent Chromium metadata for the pinned CEF release", () => {
 		expect(() => verifyNativeCefFreshness(buildIndex({ stableChromium: "158.0.8127.109" })))
 			.toThrow(/not the latest stable runtime/);
+	});
+
+	it("reads the latest desktop Stable versions and security-fix counts", () => {
+		expect(latestStableDesktopChromeRelease(buildChromeFeed())).toMatchObject({
+			versions: {
+				linux: "159.0.8154.58",
+				windows: "159.0.8154.59",
+				macos: "159.0.8154.59",
+			},
+			securityFixCount: 273,
+			criticalCveCount: 1,
+			highCveCount: 1,
+		});
+	});
+
+	it("blocks release when pinned CEF trails Stable security fixes", () => {
+		const release = latestStableDesktopChromeRelease(buildChromeFeed());
+		expect(() => verifyNativeCefSecurityCurrency(CEF_VERSION, release)).toThrow(
+			/behind Chrome Stable.*273 security fixes, including 1 Critical and 1 High CVEs/,
+		);
+	});
+
+	it("accepts a CEF Chromium version at the desktop Stable security baseline", () => {
+		const release = latestStableDesktopChromeRelease(
+			buildChromeFeed({
+				linuxVersion: "158.0.8127.108",
+				windowsMacVersion: "158.0.8127.108",
+				securityFixCount: 0,
+			}),
+		);
+		expect(verifyNativeCefSecurityCurrency(CEF_VERSION, release).chromiumVersion).toBe(
+			"158.0.8127.108",
+		);
+	});
+
+	it("fails closed when the Chrome Stable security feed is malformed", () => {
+		expect(() => latestStableDesktopChromeRelease({ feed: { entry: [] } })).toThrow(
+			/no desktop Stable update/,
+		);
+		const invalidDate = buildChromeFeed();
+		invalidDate.feed.entry[1].published.$t = "invalid-date";
+		expect(() => latestStableDesktopChromeRelease(invalidDate)).toThrow(/invalid publication date/);
+		const missingWindowsMac = buildChromeFeed();
+		missingWindowsMac.feed.entry[1].content.$t = "Chrome 159.0.8154.58 (Linux)";
+		expect(() => latestStableDesktopChromeRelease(missingWindowsMac)).toThrow(
+			/no Windows\/macOS versions/,
+		);
+
+		const missingPlatform = latestStableDesktopChromeRelease(buildChromeFeed());
+		delete missingPlatform.versions.windows;
+		expect(() => verifyNativeCefSecurityCurrency(CEF_VERSION, missingPlatform)).toThrow(
+			/behind Chrome Stable for .*windows undefined/,
+		);
 	});
 });

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { CEF_VERSION } from "./prepare-native-chromium-runtime.mjs";
 
 export const CEF_BUILD_INDEX_URL = "https://cef-builds.spotifycdn.com/index.json";
+export const CHROME_RELEASES_FEED_URL =
+	"https://chromereleases.googleblog.com/feeds/posts/default?alt=json&max-results=20";
 export const REQUIRED_CEF_PLATFORMS = Object.freeze([
 	"macosarm64",
 	"windows64",
@@ -111,6 +113,88 @@ export function verifyNativeCefFreshness(index, pinnedVersion = CEF_VERSION) {
 	return latest;
 }
 
+/** Read the current desktop Stable release and its published security-fix count. */
+export function latestStableDesktopChromeRelease(feed) {
+	const entries = feed?.feed?.entry;
+	if (!Array.isArray(entries))
+		throw new Error("The official Chrome release feed has no entries.");
+	const stableEntries = entries
+		.filter((entry) => entry?.title?.$t === "Stable Channel Update for Desktop")
+		.map((entry) => ({
+			entry,
+			publishedAt: Date.parse(entry?.published?.$t ?? ""),
+		}));
+	if (stableEntries.some(({ publishedAt }) => !Number.isFinite(publishedAt)))
+		throw new Error("The official Chrome desktop Stable feed has an invalid publication date.");
+	stableEntries.sort((left, right) => right.publishedAt - left.publishedAt);
+	const latest = stableEntries[0]?.entry;
+	if (!latest)
+		throw new Error("The official Chrome release feed has no desktop Stable update.");
+	const html = latest.content?.$t;
+	if (typeof html !== "string")
+		throw new Error("The official Chrome desktop Stable update has no content.");
+	const content = html
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&amp;/gi, "&")
+		.replace(/\s+/g, " ");
+	const linuxVersion = content.match(/Chrome\s+(\d+\.\d+\.\d+\.\d+)\s+\(Linux\)/i)?.[1];
+	if (!linuxVersion)
+		throw new Error("The latest Chrome desktop Stable update has no Linux version.");
+	const windowsMacMatch = content.match(
+		/\b(\d+\.\d+\.\d+\.\d+)(?:\/\.(\d+))?\s+Windows\/Mac\b/i,
+	);
+	if (!windowsMacMatch)
+		throw new Error("The latest Chrome desktop Stable update has no Windows/macOS versions.");
+	const windowsMacVersion = windowsMacMatch[2]
+		? `${windowsMacMatch[1].replace(/\.\d+$/, "")}.${windowsMacMatch[2]}`
+		: windowsMacMatch[1];
+	const securityFixCount = Number(
+		content.match(/This update includes\s+(\d+)\s+security fixes\b/i)?.[1] ?? NaN,
+	);
+	return {
+		publishedAt: latest.published.$t,
+		versions: {
+			linux: linuxVersion,
+			windows: windowsMacVersion,
+			macos: windowsMacVersion,
+		},
+		securityFixCount: Number.isSafeInteger(securityFixCount) ? securityFixCount : null,
+		criticalCveCount: (content.match(/\bCritical\s+CVE-\d{4}-\d+\b/gi) ?? []).length,
+		highCveCount: (content.match(/\bHigh\s+CVE-\d{4}-\d+\b/gi) ?? []).length,
+	};
+}
+
+/** Fail closed when the pinned Chromium is older than Google's desktop Stable security release. */
+export function verifyNativeCefSecurityCurrency(pinnedVersion, chromeRelease) {
+	const chromiumVersion = pinnedChromiumVersion(pinnedVersion);
+	if (!chromiumVersion)
+		throw new Error("The pinned native CEF version does not include a Chromium version.");
+	const releasedVersions = chromeRelease?.versions;
+	if (!releasedVersions || typeof releasedVersions !== "object")
+		throw new Error("The official Chrome desktop Stable versions are unavailable.");
+	const lagging = ["linux", "windows", "macos"]
+		.map((platform) => [platform, releasedVersions[platform]])
+		.filter(
+			([, stableVersion]) =>
+				typeof stableVersion !== "string" ||
+				!/^\d+\.\d+\.\d+\.\d+$/.test(stableVersion) ||
+				compareDottedVersions(chromiumVersion, stableVersion) < 0,
+		);
+	if (lagging.length > 0) {
+		const versions = lagging
+			.map(([platform, version]) => `${platform} ${version}`)
+			.join(", ");
+		const advisorySummary = Number.isSafeInteger(chromeRelease.securityFixCount)
+			? `; the Stable update reports ${chromeRelease.securityFixCount} security fixes, including ${chromeRelease.criticalCveCount ?? 0} Critical and ${chromeRelease.highCveCount ?? 0} High CVEs`
+			: "; the Stable update's security-fix count could not be read";
+		throw new Error(
+			`Pinned CEF ${pinnedVersion} (Chromium ${chromiumVersion}) is behind Chrome Stable for ${versions}${advisorySummary}. Update and review the Chromium runtime before packaging a release.`,
+		);
+	}
+	return { chromiumVersion, versions: releasedVersions };
+}
+
 export function readOfficialCefBuildIndex() {
 	const json = execFileSync(
 		"curl",
@@ -134,11 +218,41 @@ export function readOfficialCefBuildIndex() {
 	return JSON.parse(json);
 }
 
+export function readOfficialChromeReleaseFeed() {
+	const json = execFileSync(
+		"curl",
+		[
+			"--fail",
+			"--silent",
+			"--show-error",
+			"--retry",
+			"2",
+			"--retry-connrefused",
+			"--max-time",
+			"45",
+			"--max-filesize",
+			String(32 * 1024 * 1024),
+			"--proto",
+			"=https",
+			CHROME_RELEASES_FEED_URL,
+		],
+		{ encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
+	);
+	return JSON.parse(json);
+}
+
 function main() {
 	const versions = verifyNativeCefFreshness(readOfficialCefBuildIndex());
+	const chromeStable = latestStableDesktopChromeRelease(readOfficialChromeReleaseFeed());
+	verifyNativeCefSecurityCurrency(CEF_VERSION, chromeStable);
 	console.log("Pinned CEF matches the latest official stable package on all release targets:");
 	for (const entry of versions)
 		console.log(`  ${entry.platform}: CEF ${entry.cefVersion}, Chromium ${entry.chromiumVersion}`);
+	console.log(
+		`  Chrome Stable security baseline: ${Object.entries(chromeStable.versions)
+			.map(([platform, version]) => `${platform} ${version}`)
+			.join(", ")}`,
+	);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

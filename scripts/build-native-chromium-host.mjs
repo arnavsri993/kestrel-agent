@@ -14,6 +14,11 @@ import { buildNativeVaultTools } from "./build-native-vault-tools.mjs";
 import { validateNativeVaultCefRuntime } from "./native-vault-cef-runtime.mjs";
 import { sealPackagedVaultRecord } from "./native-vault-bundle-record.mjs";
 import { selectNativeVaultRuntime } from "./native-vault-runtime-selection.mjs";
+import {
+	latestStableDesktopChromeRelease,
+	readOfficialChromeReleaseFeed,
+	verifyNativeCefSecurityCurrency,
+} from "./check-native-cef-freshness.mjs";
 import { nativeUpdateConfigForBuild, nativeUpdateInfoPlistEntries } from "./native-app-update-config.mjs";
 import { prepareSparkle } from "./prepare-sparkle-native.mjs";
 import { buildNativeProfileReservation } from "./build-native-profile-reservation.mjs";
@@ -169,6 +174,10 @@ export async function buildNativeChromiumHost({ output, vaultCefRuntime } = {}) 
 			throw new Error("Custom CEF changed while staging. No app was built.");
 	} else {
 		runtime = await prepareNativeChromiumRuntime({ output: join(temporaryRoot, "native-chromium-runtime") });
+	}
+	if (releaseBuild) {
+		const chromeStable = latestStableDesktopChromeRelease(readOfficialChromeReleaseFeed());
+		verifyNativeCefSecurityCurrency(vaultRuntimeEvidence.cefVersion, chromeStable);
 	}
 	const wrapper = await buildNativeChromiumWrapper({ runtime });
 	const renderer = await buildNativeChromiumRenderer({ output: join(temporaryRoot, "native-chromium-renderer") });
