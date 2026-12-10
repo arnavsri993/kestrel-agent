@@ -7189,29 +7189,26 @@ int main(int argc, char* argv[]) {
               kestrel_cef_quit_message_loop();
               return;
             }
-            CefWindow::CreateTopLevelWindow(
-                new KestrelWindowDelegate(
-                    browser_view, client->chrome_extension_view(),
-                    chrome_extension_view_enabled,
-                    [](CefRefPtr<CefWindow> window) {
-                      kestrel_window = window;
-                    },
-                    [] { kestrel_window = nullptr; },
-                    [] {
-                      if (client_instance) {
-                        client_instance->RestoreChromeExtensionViewBounds();
-                      }
-                    },
-                    [] {
-                      for (NSWindow* native_window in NSApp.windows) {
-                        if (native_window.visible &&
-                            [native_window.title isEqualToString:@"Kestrel"]) {
-                          std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_OS_WINDOW "
-                                    << native_window.windowNumber << std::endl;
-                          break;
-                        }
-                      }
-                    }));
+            CreateKestrelTopLevelWindow(
+                browser_view, client->chrome_extension_view(),
+                chrome_extension_view_enabled,
+                [](CefRefPtr<CefWindow> window) { kestrel_window = window; },
+                [] { kestrel_window = nullptr; },
+                [] {
+                  if (client_instance) {
+                    client_instance->RestoreChromeExtensionViewBounds();
+                  }
+                },
+                [] {
+                  for (NSWindow* native_window in NSApp.windows) {
+                    if (native_window.visible &&
+                        [native_window.title isEqualToString:@"Kestrel"]) {
+                      std::cout << "KESTREL_NATIVE_CHROMIUM_EXTENSION_OS_WINDOW "
+                                << native_window.windowNumber << std::endl;
+                      break;
+                    }
+                  }
+                });
           };
       if (!user_extensions_enabled) {
         open_shell(nullptr);

@@ -146,11 +146,11 @@ host-facing Rust boundary. CEF callback objects and the macOS process/window
 integration are still C++ and Objective-C++, so this is an integration step
 rather than a Rust app entrypoint.
 
-The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations also
-live in a CEF-only C++ translation unit. The macOS Objective-C++ host supplies
-callbacks for global window state, extension-surface layout and native
-`NSWindow` diagnostics. This narrows platform glue but does not add Windows or
-Linux app support.
+The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations and
+the top-level `CefWindow` factory live in a CEF-only C++ translation unit. The
+macOS Objective-C++ host supplies callbacks for global window state,
+extension-surface layout and native `NSWindow` diagnostics. This narrows
+platform glue but does not add Windows or Linux app support.
 
 The shared persisted-extension path policy uses `std::filesystem` absolute-path
 validation and manifest lookup. It accepts Windows drive and UNC path forms

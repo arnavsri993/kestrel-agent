@@ -48,4 +48,15 @@ class KestrelWindowDelegate final : public CefWindowDelegate {
   IMPLEMENT_REFCOUNTING(KestrelWindowDelegate);
 };
 
+// Create the same CEF-owned top-level window on every desktop target. Platform
+// hosts supply only the small callbacks that touch their native window system.
+void CreateKestrelTopLevelWindow(
+    CefRefPtr<CefBrowserView> browser_view,
+    CefRefPtr<CefBrowserView> chrome_extension_view,
+    bool chrome_extension_window,
+    KestrelWindowDelegate::WindowCreated on_window_created,
+    KestrelWindowDelegate::WindowDestroyed on_window_destroyed,
+    KestrelWindowDelegate::WindowAction on_layout_changed,
+    KestrelWindowDelegate::WindowAction on_extension_window_shown);
+
 #endif  // KESTREL_CEF_WINDOW_DELEGATES_H_

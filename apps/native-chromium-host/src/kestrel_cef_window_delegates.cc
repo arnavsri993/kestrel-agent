@@ -149,3 +149,18 @@ bool KestrelWindowDelegate::CanClose(CefRefPtr<CefWindow>) {
 CefSize KestrelWindowDelegate::GetPreferredSize(CefRefPtr<CefView>) {
   return CefSize(1180, 780);
 }
+
+void CreateKestrelTopLevelWindow(
+    CefRefPtr<CefBrowserView> browser_view,
+    CefRefPtr<CefBrowserView> chrome_extension_view,
+    bool chrome_extension_window,
+    KestrelWindowDelegate::WindowCreated on_window_created,
+    KestrelWindowDelegate::WindowDestroyed on_window_destroyed,
+    KestrelWindowDelegate::WindowAction on_layout_changed,
+    KestrelWindowDelegate::WindowAction on_extension_window_shown) {
+  CefWindow::CreateTopLevelWindow(new KestrelWindowDelegate(
+      std::move(browser_view), std::move(chrome_extension_view),
+      chrome_extension_window, std::move(on_window_created),
+      std::move(on_window_destroyed), std::move(on_layout_changed),
+      std::move(on_extension_window_shown)));
+}
