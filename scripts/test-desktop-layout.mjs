@@ -1731,6 +1731,8 @@ try {
 	await page.waitForFunction(
 		() => document.documentElement.dataset.theme === "light",
 	);
+	await openKestrelDestination(page, "Browser");
+	await page.locator(".browser-bookmarks-bar").waitFor();
 	assert.equal(
 		await page.locator(".browser-bookmarks-bar").evaluate((element) =>
 			getComputedStyle(element).backgroundColor,
@@ -1747,7 +1749,6 @@ try {
 		"#f3f4f6",
 		"The light theme must apply its light canvas tokens.",
 	);
-	await openKestrelDestination(page, "Browser");
 	await page.locator(".new-tab-page").waitFor();
 	const lightThemeHome = await page.evaluate(() => ({
 		backdrop: getComputedStyle(
