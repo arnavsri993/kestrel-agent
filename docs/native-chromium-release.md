@@ -5653,3 +5653,46 @@ window delegates compiled, and the Rust/C++ host-entry link-and-run probe passed
 1/1. The full Kestrel CEF window host, renderer/Core integration, and installer
 remain unimplemented on Windows and Linux. No app or profile was installed or
 changed.
+
+## Exact-head native candidate and platform status — 2026-12-10
+
+PR #872 head `3c5531d2d0555c04545434ac64ffc81de9180a37` completed CI run
+`48451112463` successfully. The macOS Core/security job passed the native
+renderer/Core and isolated-browsing checks, extension-created tab selection and
+close checks, Store install/toggle/restart checks, packaged native autofill, and
+an approved action in the packaged native Kestrel window. The separate packaged
+arm64 Electron regression job also passed its test suite, packaged autofill,
+restart and layout checks, and deterministic browser-agent benchmarks.
+
+The native candidate bundle digest recorded by both packaged receipts is
+`d4c6c8960b18677c383be5dfc381b68540dd46939b6c01739d145ab21cd6cf0b`. Its
+approved `browser.open-tab` action selected a local fixture page, made one page
+request, and recovered the Core session and browser state after restart. The
+provider was the deterministic loopback fixture and the disposable profile used
+test-key storage. This is a packaged UI milestone, not real-provider or
+production-vault acceptance. The disposable profile was removed; the candidate
+was not installed over `/Applications/Kestrel.app`.
+
+The packaged autofill receipt passed password and personal-info persistence,
+origin-scoped fill, payment fill, and restart checks. The independent live
+extension receipt installed Google Translate 2.0.18 from the Chrome Web Store,
+verified its worker and storage across disable/enable and restart, then removed
+it. The Store update check reported “up to date”; no newer version was observed,
+so a Store version upgrade is still unverified. The broader compatibility
+receipt still marks extension-manager parity and Store updates incomplete.
+
+The uploaded screenshot evidence ZIP is 2,832,433 bytes with SHA-256
+`6ccf9810d458d506c6e9ee14983fc6af98c7ef84f82260d125d5206fa1d58d5d`.
+Visual review of the packaged Home and approval screens showed the New Tab
+start field, the invoked Agent pane, and the completed fixture action in dark
+theme.
+
+Native Windows x64 and Ubuntu x64 jobs passed Rust crate tests/builds, CEF
+wrapper compilation, extension-path fixtures, and Agent Core sidecar recovery.
+They did not build a Kestrel window host or installable app. Their official CEF
+158 runtime archive hashes are listed in the preceding section; no Windows or
+Linux application package hash exists yet. The available process-tree benchmark
+is for Electron only; the native candidate has not been measured under that
+workload. CEF 158's Chromium 158 security-advisory gap, real provider workflow,
+production vault, Store version upgrade, signed update/rollback, all three OS
+installations, and canonical Mac cutover remain open.
