@@ -5723,3 +5723,25 @@ static archive SHA-256 is
 component evidence, not a Kestrel app build. Linux Kestrel host integration,
 installer ownership/capability policy for the Chromium sandbox helper, and an
 installable package remain unimplemented.
+
+## PR #872 exact-head CI recheck — 2026-12-10
+
+At head `07bbf016fd82257f96a103f7b70f96b2808639f1`, CI run
+`48458174701` completed successfully across all ten jobs. The macOS Core job
+rechecked renderer/Core isolation, Store install/toggle/restart, reviewed
+history transfer, bounded Core transfers, packaged native autofill, and the
+approval-gated action in the packaged native window. The packaged UI action
+and its restart-recovery receipt passed. The separate packaged arm64 Electron
+regression job passed its desktop tests, autofill, restart, layout, and
+browser-agent benchmarks. Windows/Linux Rust native components, CEF wrapper
+builds, extension-path tests, Agent Core sidecar recovery, and the Rust audit
+also passed. The current candidate remains a disposable macOS CI build; this
+run creates no Windows/Linux Kestrel application package and does not install
+or replace `/Applications/Kestrel.app`.
+
+The separate CodeQL run `48458174714` failed before this recheck's local fixes
+were pushed. The Swift timeout, language setup, and SARIF upload changes are
+now recorded in the local PR branch and require an exact-head rerun. The
+workflow remains artifact-only because GitHub's configured default code
+scanning setup rejects advanced-workflow uploads; no CodeQL results are
+suppressed.
