@@ -107,6 +107,7 @@ export function isolatedBrowserShouldCancelRequest(
 		if (
 			url.protocol === "data:" ||
 			url.protocol === "javascript:" ||
+			url.protocol === "vbscript:" ||
 			url.protocol === "file:" ||
 			url.protocol === "about:"
 		)

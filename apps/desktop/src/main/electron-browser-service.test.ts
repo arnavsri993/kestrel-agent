@@ -41,6 +41,9 @@ describe("isolated browser origin policy", () => {
 			isolatedBrowserShouldCancelRequest("data:text/html,pwn", allowed),
 		).toBe(true);
 		expect(
+			isolatedBrowserShouldCancelRequest("vbscript:msgbox(1)", allowed),
+		).toBe(true);
+		expect(
 			isolatedBrowserShouldCancelRequest("about:srcdoc", allowed),
 		).toBe(true);
 		expect(
