@@ -2,6 +2,7 @@ name: CodeQL
 
 on:
   push:
+    # Scan the active migration branch while it is developed without a PR.
     branches: [main, codex/chromium-release]
   pull_request:
     branches: [main]
