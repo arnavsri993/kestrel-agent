@@ -832,6 +832,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_window_lifecycle_allows_orderly_host_shutdown_without_close_request() {
+        let lifecycle = kestrel_native_host_window_lifecycle_create();
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_opened(lifecycle) },
+            1
+        );
+        assert_eq!(
+            unsafe { kestrel_native_host_window_lifecycle_destroyed(lifecycle) },
+            1
+        );
+        unsafe { kestrel_native_host_window_lifecycle_release(lifecycle) };
+    }
+
     #[unsafe(no_mangle)]
     extern "C" fn kestrel_cef_execute_process(
         _args: *const c_void,

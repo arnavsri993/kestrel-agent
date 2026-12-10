@@ -243,13 +243,14 @@ and Views window delegates against SHA-256-pinned vendor headers. These checks
 verify the common Rust/C++ boundary but still do not build a Kestrel window host
 or installer on either OS.
 
-The shared Rust facade now owns the CEF Views window lifecycle state used by
-the cross-platform `KestrelWindowDelegate`. Each native window must report its
-CEF creation, approved close, and destruction callbacks in order; repeated
-close requests are allowed while closing, and invalid transitions fail closed.
-The Windows/Linux link probe exercises the same lifecycle API used by the
-macOS delegate. This provides a shared integration contract, but it does not
-add a Windows or Linux Kestrel window host.
+The shared Rust facade now owns the CEF window lifecycle state used by the
+cross-platform `KestrelWindowDelegate` and the current macOS Chrome-window
+wrapper. Each native window reports creation, CEF-approved close, and
+destruction callbacks in order; repeated close requests are allowed while
+closing, and invalid transitions fail closed. The Windows/Linux link probe
+exercises the same lifecycle API used by the macOS adapters. This provides a
+shared integration contract, but it does not add a Windows or Linux Kestrel
+window host.
 
 `prepare:native-chromium-runtime` now selects the pinned standard archive for
 Apple Silicon macOS, Windows x64, or Linux x64, streams it through `curl`, and
@@ -296,11 +297,17 @@ upstream source fixtures now pass `git apply --check`, including the two
 updated Chromium `BrowserProcessImpl` contexts. The patched CEF framework has
 not been rebuilt or runtime-verified at this pin. The official CEF index lists
 CEF 158.0.7 / Chromium 158.0.8127.108 across Apple Silicon, Windows x64, and
-Linux x64. Chrome Stable is 159.0.8154.58; Google's December 8 release note
-reports 273 security fixes. CEF remains one milestone behind, and a per-advisory
-mapping is still outstanding. The patch refresh does not establish release
-readiness; complete that mapping and rebuild, package, and verify the patched
-engine on all target platforms before shipment.
+Linux x64. Chrome Stable is 159.0.8154.58; Google's [December 8 release
+note](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html)
+reports 273 security fixes, including critical ANGLE, Dawn, WebAudio, and
+ShapeDetection issues. NVD records [CVE-2026-147937](https://nvd.nist.gov/vuln/detail/CVE-2026-147937)
+as a WebAudio use-after-free in Chrome versions before 159.0.8154.58, while
+the pinned CEF embeds Chromium 158.0.8127.108. That indicates potential
+exposure, but does not establish whether CEF backported the fix. Treat it as a
+release blocker until the CEF-specific patch status is verified or the fix is
+included in a reviewed rebuild. The patch refresh does not establish release
+readiness; complete the per-advisory mapping and rebuild, package, and verify
+the patched engine on all target platforms before shipment.
 
 An upstream [macOS ARM64 login crash report](https://github.com/tauri-apps/cef-rs/issues/456)
 describes a browser-process crash after submitting Google credentials with

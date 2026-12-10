@@ -10,6 +10,7 @@
 #include "include/cef_task.h"
 #include "include/views/cef_browser_view.h"
 #include "kestrel_native_window_layout.h"
+#include "kestrel_native_window_lifecycle.h"
 #include "kestrel_native_run_loop_dispatch.h"
 
 struct KestrelChromeWindowContainer::State
@@ -22,9 +23,11 @@ struct KestrelChromeWindowContainer::State
   NSView* __strong chrome_clip = nil;
   NSView* __strong container = nil;
   NSMutableArray* __strong observers = nil;
+  KestrelNativeWindowLifecycle* native_lifecycle = nullptr;
   std::function<void()> on_window_closing;
   CefRect browser_bounds;
   bool browser_visible = false;
+  bool native_lifecycle_opened = false;
   bool closing = false;
   bool cleaned_up = false;
   bool layout_pending = false;
@@ -125,6 +128,12 @@ struct KestrelChromeWindowContainer::State
                 usingBlock:^(NSNotification*) {
       const auto state = weak.lock();
       if (!state || state->closing || state->cleaned_up) return;
+      if (state->native_lifecycle_opened &&
+          !kestrel_native_host_window_lifecycle_begin_close(
+              state->native_lifecycle)) {
+        std::cerr << "KESTREL_NATIVE_CHROMIUM_WINDOW_LIFECYCLE_CLOSE_FAILED"
+                  << std::endl;
+      }
       state->closing = true;
       // Keep a local callback: the owner may destroy its container here.
       const auto callback = state->on_window_closing;
@@ -139,6 +148,16 @@ struct KestrelChromeWindowContainer::State
   void Cleanup() {
     if (cleaned_up) return;
     cleaned_up = true;
+    if (native_lifecycle) {
+      if (native_lifecycle_opened &&
+          !kestrel_native_host_window_lifecycle_destroyed(native_lifecycle)) {
+        std::cerr << "KESTREL_NATIVE_CHROMIUM_WINDOW_LIFECYCLE_DESTROY_FAILED"
+                  << std::endl;
+      }
+      kestrel_native_host_window_lifecycle_release(native_lifecycle);
+      native_lifecycle = nullptr;
+      native_lifecycle_opened = false;
+    }
     for (id observer in observers) {
       [NSNotificationCenter.defaultCenter removeObserver:observer];
     }
@@ -190,6 +209,10 @@ KestrelChromeWindowContainer::Create(
   state->window = window;
   state->chrome_root = root;
   state->on_window_closing = std::move(on_window_closing);
+  state->native_lifecycle = kestrel_native_host_window_lifecycle_create();
+  if (!state->native_lifecycle) {
+    return fail("Rust could not allocate the native window lifecycle handle.");
+  }
   const NSRect bounds = root.bounds;
   state->container = [[NSView alloc] initWithFrame:bounds];
   state->container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -208,6 +231,12 @@ KestrelChromeWindowContainer::Create(
   root.hidden = NO;
   root.clipsToBounds = YES;
   state->ObserveWindow();
+  if (!kestrel_native_host_window_lifecycle_opened(state->native_lifecycle)) {
+    if (error) *error = "Rust rejected the native Chrome window open event.";
+    state->Cleanup();
+    return nullptr;
+  }
+  state->native_lifecycle_opened = true;
   if (error) error->clear();
   return std::unique_ptr<KestrelChromeWindowContainer>(
       new KestrelChromeWindowContainer(std::move(state)));
