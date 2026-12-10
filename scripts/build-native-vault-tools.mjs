@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileNativeLocalVaultCrypto, nativeLocalVaultLinkFlags } from "./build-native-local-vault.mjs";
 
+// Optimized Xcode C++ builds can exceed a minute on busy Apple Silicon runners.
+const NATIVE_VAULT_TOOL_COMPILE_TIMEOUT_MS = 300_000;
 const source = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/native-chromium-host/src");
 export async function buildNativeVaultTools({ macos, cryptoObject, identity = "-" }) {
  assert(process.platform === "darwin" && process.arch === "arm64", "Native vault tools require Apple Silicon macOS.");
@@ -18,8 +20,8 @@ export async function buildNativeVaultTools({ macos, cryptoObject, identity = "-
   const common = ["clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-arch", "arm64", "-mmacosx-version-min=13.0", "-isysroot", sdk];
   const link = [...nativeLocalVaultLinkFlags(), "-framework", "Foundation", "-framework", "Security"];
   const helper = join(macos, "Kestrel Vault"), provisioner = join(macos, "Kestrel Vault Provisioner");
-  execFileSync("/usr/bin/xcrun", [...common, join(source, "kestrel_local_vault_crypto_helper.cc"), object, ...link, "-o", helper], { stdio: "pipe", timeout: 60000 });
-  execFileSync("/usr/bin/xcrun", [...common, "-fobjc-arc", join(source, "kestrel_vault_provisioner.mm"), join(source, "kestrel_local_vault.mm"), join(source, "kestrel_local_vault_crypto_process.mm"), object, ...link, "-o", provisioner], { stdio: "pipe", timeout: 60000 });
+  execFileSync("/usr/bin/xcrun", [...common, join(source, "kestrel_local_vault_crypto_helper.cc"), object, ...link, "-o", helper], { stdio: "pipe", timeout: NATIVE_VAULT_TOOL_COMPILE_TIMEOUT_MS });
+  execFileSync("/usr/bin/xcrun", [...common, "-fobjc-arc", join(source, "kestrel_vault_provisioner.mm"), join(source, "kestrel_local_vault.mm"), join(source, "kestrel_local_vault_crypto_process.mm"), object, ...link, "-o", provisioner], { stdio: "pipe", timeout: NATIVE_VAULT_TOOL_COMPILE_TIMEOUT_MS });
   for (const tool of [helper, provisioner]) {
    execFileSync("/usr/bin/codesign", ["--force", "--sign", identity, "--options", "runtime", tool], { stdio: "pipe", timeout: 30000 });
    execFileSync("/usr/bin/codesign", ["--verify", "--strict", tool], { stdio: "pipe", timeout: 30000 });
