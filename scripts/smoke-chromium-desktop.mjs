@@ -3,9 +3,10 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstat,mkdtemp,mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
+import {release,tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as cleanupDelay} from 'node:timers/promises';
+import {performance} from 'node:perf_hooks';
 import {rmSync,writeFileSync} from 'node:fs';
 import {createNativeDesktopCancellation} from './native-desktop-cancellation.mjs';
 import {chromium} from '@playwright/test';
@@ -23,8 +24,10 @@ import {storeVersionIsNewer} from './native-store-version.mjs';
 import {finalizeStoreUpdateFixture} from './native-store-update-finalization.mjs';
 import {CEF_VERSION} from './prepare-native-chromium-runtime.mjs';
 import {selectSettingsSection} from './desktop-browser-test-helpers.mjs';
+import {readProcessTreeResidentBytes} from './browser-agent-process-tree.mjs';
 
 let receipt,terminalSealed=false;
+let launchStartedAt;
 const cancellation=createNativeDesktopCancellation({onCancel:error=>{
  process.exitCode=error.signal==='SIGINT'?130:143;
  if(receipt){receipt.cancelled={signal:error.signal};receipt.failed=String(error);}
@@ -69,7 +72,7 @@ const formatter='abajclegnhjlfheolalnedcldemagkmc';
 // JSON Formatter exercises a real MV3 content script. Use the official uBO
 // Lite Store package for separate background-worker and action-popup probes.
 const actionExtension='ddkjiahejlhfcafbddmgiahcphecmpfh';
-receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[]};
+receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[],performance:{commit:process.env.GITHUB_SHA??null,platform:{os:process.platform,arch:process.arch,osRelease:release()},timeToFirstWindowMs:null,timeToFirstUsableTabMs:null,processTreeResidentBytes:{firstWindow:null,firstUsableTab:null},samplingMethod:'Sum POSIX ps RSS in KiB converted to bytes at the native window-ready and first loaded browser-tab milestones.',caveat:'Compare only with Electron results from the same OS and runner image; summed RSS can double count shared pages.'}};
 const jsonFixture={source:'kestrel-native-canary',nested:{installedExtensionRuns:true},values:[1,2,3]};
 const isolationFixtures=createIsolationFixtures();
 const isolatedDownloadFixtures=createIsolatedDownloadFixtures();
@@ -97,6 +100,14 @@ const server=createServer((req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let child,browser,output='',uiActionPage,nativeFrame,storageEvidence,runCompleted=false;
 let savedSession,providerEvidence,workspaceEvidence,codexEvidence;
+function observeStartupMilestones(){
+ if(launchStartedAt===undefined||!receipt)return;
+ const observedAt=performance.now();
+ if(receipt.performance.timeToFirstWindowMs===null&&output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')){
+  receipt.performance.timeToFirstWindowMs=Math.round(observedAt-launchStartedAt);
+  receipt.performance.processTreeResidentBytes.firstWindow=readProcessTreeResidentBytes(child.pid);
+ }
+}
 function ownedNodeProcesses(){
  const rows=execFileSync('/bin/ps',['-axo','pid=,ppid=,comm='],{encoding:'utf8'}).trim().split('\n').map(line=>line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean);
  const owned=new Set([child.pid]);let changed=true;
@@ -106,11 +117,12 @@ function ownedNodeProcesses(){
 async function start(){
  cancellation.check();
  output='';
+ if(launchStartedAt===undefined)launchStartedAt=performance.now();
  child=spawn(executable,['--kestrel-chromium-desktop','--kestrel-cache-path',profile,'--kestrel-durable-profile',...nativeBrowserFixtureStorageArgs(fixtureStorage),'--remote-debugging-port=0'],{stdio:['ignore','pipe','pipe'],env:nativeBrowserFixtureStorageEnv(fixtureStorage)});
  cancellation.bindChild(child);
  (receipt.launches??=[]).push({pid:child.pid,profile});
  console.log('NATIVE_DESKTOP_PROBE_LAUNCHED '+JSON.stringify({pid:child.pid,profile,evidence}));
- child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
+ child.stdout.on('data',b=>{output+=b;observeStartupMilestones();});child.stderr.on('data',b=>{output+=b;observeStartupMilestones();});
  let endpoint;
  for(let i=0;i<200;i++){
   assert.equal(child.exitCode,null,output);
@@ -332,6 +344,10 @@ try{
  assert.equal(tabResult.ok,true,tabResult.error);
  const external=await createdPage(url=>url===fixtureUrl);
  await external.getByRole('heading',{name:'Native browser canary'}).waitFor();
+ if(receipt.performance.timeToFirstUsableTabMs===null){
+  receipt.performance.timeToFirstUsableTabMs=Math.round(performance.now()-launchStartedAt);
+  receipt.performance.processTreeResidentBytes.firstUsableTab=readProcessTreeResidentBytes(child.pid);
+ }
  assert.deepEqual(await external.evaluate(()=>({bridge:typeof window.kestrel,query:typeof window.__kestrelNativeQuery,transport:typeof window.__kestrelHostTransport})),{bridge:'undefined',query:'undefined',transport:'undefined'});
  await external.getByRole('link',{name:'Download canary',exact:true}).click();
  let nativeDownload;
@@ -810,6 +826,10 @@ try{
  receipt.fixtureStorage=storageEvidence;
  receipt.candidateSha256After=await candidateDigest(app);
  assert.equal(receipt.candidateSha256After,receipt.candidateSha256,'The candidate bundle changed during native desktop verification.');
+ assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,'Native window readiness timing was not captured.');
+ assert(Number.isSafeInteger(receipt.performance.timeToFirstUsableTabMs)&&receipt.performance.timeToFirstUsableTabMs>0,'Native first-tab timing was not captured.');
+ assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstWindow)&&receipt.performance.processTreeResidentBytes.firstWindow>0,'Native first-window process-tree RSS was not captured.');
+ assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstUsableTab)&&receipt.performance.processTreeResidentBytes.firstUsableTab>0,'Native first-tab process-tree RSS was not captured.');
  assert(!requireExtensionParity||receipt.extensionParity?.passed,'Required Chromium extension parity is incomplete; inspect the candidate-bound receipt for missing capabilities.');
  if(retainUpdateProfile)receipt.storeUpdateFixture={profileRoot:fixtureStorage.mode==='test-key'?await validateDisposableNativeTestProfile(profile):profile,checkpointPath:join(evidence,'store-update-checkpoint.json')};
  cancellation.check();
@@ -858,6 +878,6 @@ finally{
    try{writeFileSync(join(evidence,'finalization-failure.log'),String(error)+'\n',{mode:0o600,flag:'wx'});}catch(logError){console.error('Could not write finalization failure evidence: '+String(logError));}
   }
  }else writeFileSync(join(evidence,'receipt.json'),JSON.stringify(receipt,null,2),{mode:0o600});
- if(runCompleted&&!receipt.failed&&!process.exitCode)console.log('Native Chromium desktop passed: real Kestrel Home/Settings, Core tab tools and approval enforcement, native tabs, web bridge isolation, durable restart, and clean shutdown'+(store?', plus native Store install and functional extension restart.':'.'));
+ if(runCompleted&&!receipt.failed&&!process.exitCode){console.log('Native packaged startup benchmark: '+JSON.stringify(receipt.performance));console.log('Native Chromium desktop passed: real Kestrel Home/Settings, Core tab tools and approval enforcement, native tabs, web bridge isolation, durable restart, and clean shutdown'+(store?', plus native Store install and functional extension restart.':'.'));}
  process.removeListener('SIGINT',onInt);process.removeListener('SIGTERM',onTerm);
 }

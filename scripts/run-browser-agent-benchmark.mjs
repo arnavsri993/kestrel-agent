@@ -974,7 +974,7 @@ async function main() {
 	});
 	rmSync(root, { recursive: true, force: true });
 	process.stdout.write(
-		`Benchmark report: ${reportPath}\nVerified workflow pass rate: ${(summary.benchmarkPassRate * 100).toFixed(1)}% (${summary.benchmarkPassCount}/${summary.workflowCount})\n`,
+		`Benchmark report: ${reportPath}\nPerformance metrics: ${JSON.stringify(report.run.performance)}\nVerified workflow pass rate: ${(summary.benchmarkPassRate * 100).toFixed(1)}% (${summary.benchmarkPassCount}/${summary.workflowCount})\n`,
 	);
 	if (fatalError) throw fatalError;
 	if (!options.allowFailures && summary.benchmarkPassCount !== summary.workflowCount)
