@@ -340,6 +340,29 @@ Before promoting the Rust host, require:
   packages, and canonical-app verification before replacing the installed
   Electron app.
 
+### Electron startup and memory reference
+
+CI run [48472320224](https://github.com/arnavsri993/kestrel-agent/actions/runs/48472320224)
+captured the 50-workflow Electron development baseline from tree
+`abd726ade1116c719da46acf966eea44b9fabde8` on Windows Server 2022 x64 and
+Ubuntu 24.04 x64. All 50 workflows passed on both runners. The baseline is
+unpackaged Electron 43.8.1, so native comparisons still need to use matching
+machines and equivalent workloads.
+
+| Runner | First window | First usable tab | Process tree at first window | At usable tab | At benchmark end | Workflow p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows Server 2022 x64 | 1,828 ms | 3,897 ms | 556,228,608 B | 760,082,432 B | 734,486,528 B | 1,491 / 6,742 ms |
+| Ubuntu 24.04 x64 | 3,054 ms | 3,859 ms | 898,162,688 B | 1,148,153,856 B | 1,372,557,312 B | 589 / 5,653 ms |
+
+The Windows process tree is summed working set; Linux is summed `ps` RSS.
+Summed process memory can double-count shared pages, and these two measurement
+methods are not comparable across operating systems. Compare native and
+Electron only within the same OS runner. The evidence archives are
+`electron-browser-agent-baseline-windows-2022-1` (SHA-256
+`892b1e4279a7ac342bcb077767b44ed42a3afe105590984c4399bd90047fe767`) and
+`electron-browser-agent-baseline-ubuntu-24.04-1` (SHA-256
+`4d74c4b9aaf7301222ff0cd7a74dac442d5eb7c936bbaff2735cc8f5942f3a6b`).
+
 ## Native extension workbench
 
 Run `corepack pnpm dev:native-extensions` on Apple Silicon macOS to build and
