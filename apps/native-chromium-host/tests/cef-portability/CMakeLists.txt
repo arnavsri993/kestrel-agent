@@ -22,6 +22,7 @@ set(NATIVE_HOST_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
 add_library(kestrel_native_cef_portability OBJECT
   "${NATIVE_HOST_SOURCE}/kestrel_bridge_query_handler.cc"
   "${NATIVE_HOST_SOURCE}/kestrel_cef_window_delegates.cc"
+  "${NATIVE_HOST_SOURCE}/kestrel_chromium_helper.cc"
   "${NATIVE_HOST_SOURCE}/kestrel_chromium_app.cc")
 
 target_compile_features(kestrel_native_cef_portability PRIVATE cxx_std_20)

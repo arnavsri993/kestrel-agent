@@ -3,8 +3,12 @@
 #include <string>
 
 #include "include/cef_app.h"
+#if defined(__APPLE__)
 #include "include/cef_sandbox_mac.h"
 #include "include/wrapper/cef_library_loader.h"
+#elif defined(_WIN32)
+#include "include/cef_sandbox_win.h"
+#endif
 #include "kestrel_chromium_app.h"
 #include "kestrel_cef_lifecycle.h"
 #include "kestrel_native_sandbox_policy.h"
@@ -14,6 +18,7 @@ int main(int argc, char* argv[]) {
   // A shipping Kestrel process does not use this escape hatch. It exists only
   // to diagnose local signing failures without misrepresenting them as a
   // production-ready browser process.
+#if defined(__APPLE__)
   const bool no_sandbox =
       kestrel::NativeSandboxDisabledRequested(argc, argv);
   CefScopedSandboxContext sandbox_context;
@@ -22,13 +27,24 @@ int main(int argc, char* argv[]) {
               << std::endl;
     return 1;
   }
+#endif
 
+#if defined(__APPLE__)
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInHelper()) {
     std::cerr << "Kestrel Chromium helper could not load the bundled framework."
               << std::endl;
     return 1;
   }
+#endif
+
+  void* windows_sandbox_info = nullptr;
+#if defined(_WIN32)
+  const bool no_sandbox =
+      kestrel::NativeSandboxDisabledRequested(argc, argv);
+  CefScopedSandboxInfo sandbox_info;
+  if (!no_sandbox) windows_sandbox_info = sandbox_info.sandbox_info();
+#endif
 
   CefMainArgs main_args(argc, argv);
   bool extension_workbench = false;
@@ -50,5 +66,6 @@ int main(int argc, char* argv[]) {
       {}, extension_workbench, user_extensions_enabled, {}, {}, {}, {}, false,
       trusted_shell_url));
   return kestrel_cef_execute_process(&main_args,
-                                     KestrelCefAppToCapi(app.get()), nullptr);
+                                     KestrelCefAppToCapi(app.get()),
+                                     windows_sandbox_info);
 }

@@ -134,6 +134,14 @@ The browser-side bridge query handler is kept in a CEF-only C++ translation
 unit, separate from the Objective-C++ window host. Its URL and subscription
 channel decisions still come from the Rust bridge-policy library.
 
+The CEF helper entry now keeps sandbox setup platform-specific and small:
+macOS initializes `CefScopedSandboxContext`, Windows passes CEF's scoped
+sandbox-info object, and Linux passes no Windows-only sandbox pointer so CEF
+uses its packaged Chromium sandbox helper. The pinned Linux/Windows portability
+build compiles this helper with the shared app, bridge, window delegates, and
+Rust host-entry link probe. It does not launch a Kestrel browser process or
+establish a Linux/Windows Kestrel window host or installer.
+
 The production host now calls a shared Rust C ABI facade for CEF lifecycle,
 startup and sandbox policy, external URL checks, profile reservation, and
 privileged bridge checks. The Rust facade sequences CEF loop exit, a synchronous

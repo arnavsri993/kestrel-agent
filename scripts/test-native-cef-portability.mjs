@@ -117,7 +117,7 @@ try {
 	]);
 	run(cmake, ["--build", buildRoot, "--config", "Release", "--parallel", "2"]);
 	run("ctest", ["--test-dir", buildRoot, "-C", "Release", "--output-on-failure"]);
-	console.log(`Pinned CEF ${cefVersion} shared app and window delegates compile, and the Rust/C++ host-entry link probe passes on ${process.platform} x64.`);
+	console.log(`Pinned CEF ${cefVersion} shared app, helper, and window delegates compile, and the Rust/C++ host-entry link probe passes on ${process.platform} x64.`);
 } finally {
 	await rm(outputRoot, { recursive: true, force: true });
 }
