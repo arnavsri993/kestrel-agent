@@ -5707,3 +5707,19 @@ is the latest official CEF package; it does not close the one-milestone gap to
 Chrome Stable 159 or establish which Stable security fixes have been
 backported. Keep the Chromium advisory gap release-blocking until a newer CEF
 package or advisory-specific backport evidence is available.
+
+## Linux CEF extraction permissions — 2026-12-10
+
+The cloud Linux runner uses umask `0077`. The previous CEF extraction command
+therefore changed upstream executable and shared-library modes to `0700`. The
+extractor now passes tar's permission-preserve option. A focused archive test
+reproduces the restrictive umask and verifies mode `0755`; all four focused
+runtime extraction, pin, and selection tests pass. A fresh CEF 158 Linux x64
+extraction retained mode `0755` for both `chrome-sandbox` and `libcef.so`; its
+runtime manifest matches the pinned archive SHA-256. The fresh Linux CEF wrapper
+build completed with CMake 4.5.1/GCC 14 and reported `CEF sandbox: ON`; the
+static archive SHA-256 is
+`26f9733a48617a3d19ca75e069d15e28a205dd2920934751fde878c20f948333`. This is
+component evidence, not a Kestrel app build. Linux Kestrel host integration,
+installer ownership/capability policy for the Chromium sandbox helper, and an
+installable package remain unimplemented.

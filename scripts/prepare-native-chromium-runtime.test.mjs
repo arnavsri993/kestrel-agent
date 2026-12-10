@@ -1,4 +1,8 @@
 import { expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	CEF_ARCHIVE,
 	CEF_ARCHIVE_PIN,
@@ -8,6 +12,7 @@ import {
 	CEF_URL,
 	CEF_VERSION,
 	nativeChromiumPlatformForTarget,
+	nativeChromiumRuntimeTarExtractArguments,
 } from "./prepare-native-chromium-runtime.mjs";
 
 it("pins the official Apple Silicon CEF standard archive and verified digest", () => {
@@ -56,4 +61,28 @@ it("selects only the pinned macOS arm64, Windows x64, and Linux x64 CEF runtimes
 	expect(() => nativeChromiumPlatformForTarget("win32", "arm64")).toThrow(
 		"Native Chromium CEF is not pinned for win32/arm64.",
 	);
+});
+
+it.skipIf(process.platform === "win32")("preserves upstream CEF file modes while extracting under restrictive umasks", () => {
+	const temporary = mkdtempSync(join(tmpdir(), "kestrel-cef-mode-test-"));
+	const source = join(temporary, "source");
+	const staging = join(temporary, "staging");
+	const archivePath = join(temporary, "fixture.tar.bz2");
+	const previousUmask = process.umask(0o077);
+	try {
+		mkdirSync(join(source, "fixture"), { recursive: true });
+		mkdirSync(staging);
+		writeFileSync(join(source, "fixture", "binary"), "fixture");
+		chmodSync(join(source, "fixture", "binary"), 0o755);
+		execFileSync("tar", ["-cjf", archivePath, "-C", source, "fixture/binary"]);
+		execFileSync("tar", nativeChromiumRuntimeTarExtractArguments({
+			archivePath,
+			staging,
+			selectedPaths: ["fixture/binary"],
+		}));
+		expect(statSync(join(staging, "binary")).mode & 0o777).toBe(0o755);
+	} finally {
+		process.umask(previousUmask);
+		rmSync(temporary, { recursive: true, force: true });
+	}
 });

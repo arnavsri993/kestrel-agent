@@ -156,6 +156,22 @@ async function assertFile(path, description) {
 	}
 }
 
+export function nativeChromiumRuntimeTarExtractArguments({
+	archivePath,
+	staging,
+	selectedPaths,
+}) {
+	return [
+		"-xjpf",
+		archivePath,
+		"-C",
+		staging,
+		"--strip-components",
+		"1",
+		...selectedPaths,
+	];
+}
+
 export async function prepareNativeChromiumRuntime({
 	output,
 	platform = process.platform,
@@ -195,15 +211,10 @@ export async function prepareNativeChromiumRuntime({
 			"LICENSE.txt",
 			...(cefPlatform === "macosarm64" ? [] : ["CMakeLists.txt", "CREDITS.html"]),
 		].map((path) => `${archiveRoot}/${path}`);
-		run(platform === "darwin" ? "/usr/bin/tar" : "tar", [
-			"-xjf",
-			archivePath,
-			"-C",
-			staging,
-			"--strip-components",
-			"1",
-			...selectedPaths,
-		]);
+		run(
+			platform === "darwin" ? "/usr/bin/tar" : "tar",
+			nativeChromiumRuntimeTarExtractArguments({ archivePath, staging, selectedPaths }),
+		);
 		if (cefPlatform !== "macosarm64") {
 			for (const directory of ["Release", "Resources"]) {
 				const sourceDirectory = join(staging, directory);
