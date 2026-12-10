@@ -177,6 +177,15 @@ jobs:
             .tmp/project-reconnection-settings-evidence/*.png
             .tmp/native-history-transfer-*/receipt.json
             .tmp/native-history-transfer-*/*.png
+            .tmp/native-browser-backend-*/receipt.json
+            .tmp/native-browser-backend-*/runtime.log
+            .tmp/native-browser-backend-*/failure.log
+            .tmp/native-isolated-automation-*/receipt.json
+            .tmp/native-isolated-automation-*/runtime.log
+            .tmp/native-isolated-automation-*/failure.log
+            .tmp/native-download-capture-*/receipt.json
+            .tmp/native-download-capture-*/runtime.log
+            .tmp/native-download-capture-*/failure.log
           if-no-files-found: warn
           retention-days: 14
       - run: corepack pnpm test:e2e

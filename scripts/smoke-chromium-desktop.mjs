@@ -25,6 +25,7 @@ import {finalizeStoreUpdateFixture} from './native-store-update-finalization.mjs
 import {CEF_VERSION} from './prepare-native-chromium-runtime.mjs';
 import {selectSettingsSection} from './desktop-browser-test-helpers.mjs';
 import {readProcessTreeResidentBytes} from './browser-agent-process-tree.mjs';
+import {nativeDesktopWindowPresented} from './native-desktop-startup.mjs';
 
 let receipt,terminalSealed=false;
 let launchStartedAt;
@@ -72,7 +73,7 @@ const formatter='abajclegnhjlfheolalnedcldemagkmc';
 // JSON Formatter exercises a real MV3 content script. Use the official uBO
 // Lite Store package for separate background-worker and action-popup probes.
 const actionExtension='ddkjiahejlhfcafbddmgiahcphecmpfh';
- receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[],performance:{commit:process.env.GITHUB_SHA??null,platform:{os:process.platform,arch:process.arch,osRelease:release()},workload:'Fresh disposable profile; Kestrel Home and Core are started; a conversation is created; then the native renderer opens one loopback page in a visible user tab.',timeToFirstWindowMs:null,timeToFirstUsableTabMs:null,processTreeResidentBytes:{firstWindow:null,firstUsableTab:null},samplingMethod:'Sum POSIX ps RSS in KiB converted to bytes when KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY confirms the native window was presented and at the first loaded browser-tab milestone.',caveat:'Compare startup and first-loaded-page timings with the packaged Electron browser-agent benchmark from the same OS runner image. The app automation transport differs; summed RSS can double count shared pages.'}};
+ receipt={kind:'native-chromium-desktop-receipt',at:new Date().toISOString(),candidate:app,candidateSha256:fixtureStorage.candidateSha256,executableSha256:createHash('sha256').update(await readFile(executable)).digest('hex'),fixtureStorageMode:fixtureStorage.mode,storeRequested:store,storeAcceptanceMode:store?(storeFormatterOnly?'formatter-only':'full-extension-parity'):'not-requested',extensionParityRequired:requireExtensionParity,lifecycleRequested:lifecycle,phases:[],performance:{commit:process.env.GITHUB_SHA??null,platform:{os:process.platform,arch:process.arch,osRelease:release()},workload:'Fresh disposable profile; Kestrel Home and Core are started; a conversation is created; then the native renderer opens one loopback page in a visible user tab.',timeToFirstWindowMs:null,timeToFirstUsableTabMs:null,processTreeResidentBytes:{firstWindow:null,firstUsableTab:null},samplingMethod:'Process-tree RSS is sampled when the first launched process emits its tab-ready marker and confirms a visible, key, active Chromium window.',caveat:'Compare startup and first-loaded-page timings with the packaged Electron browser-agent benchmark from the same OS runner image. The app automation transport differs; summed RSS can double count shared pages.'}};
 const jsonFixture={source:'kestrel-native-canary',nested:{installedExtensionRuns:true},values:[1,2,3]};
 const isolationFixtures=createIsolationFixtures();
 const isolatedDownloadFixtures=createIsolatedDownloadFixtures();
@@ -98,15 +99,14 @@ const server=createServer((req,res)=>{
  <script>window.getSelection=()=>({rangeCount:1,toString:()=>"canary_page_world_spoof_secret"});</script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-let child,browser,output='',uiActionPage,nativeFrame,storageEvidence,runCompleted=false,firstStartupPid;
+let child,browser,output='',firstStartupOutput='',allRuntimeOutput='',uiActionPage,nativeFrame,storageEvidence,runCompleted=false,firstStartupPid;
 let savedSession,providerEvidence,workspaceEvidence,codexEvidence;
 function observeStartupMilestones(){
  if(launchStartedAt===undefined||!receipt)return;
  const observedAt=performance.now();
- const windowReady=output.match(/KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY pid=(\d+) window=(\d+)/);
- if(receipt.performance.timeToFirstWindowMs===null&&windowReady&&Number(windowReady[1])===firstStartupPid){
+ if(receipt.performance.timeToFirstWindowMs===null&&nativeDesktopWindowPresented(firstStartupOutput,firstStartupPid)){
   receipt.performance.timeToFirstWindowMs=Math.round(observedAt-launchStartedAt);
-  receipt.performance.processTreeResidentBytes.firstWindow=readProcessTreeResidentBytes(child.pid);
+  receipt.performance.processTreeResidentBytes.firstWindow=readProcessTreeResidentBytes(firstStartupPid);
  }
 }
 function ownedNodeProcesses(){
@@ -124,7 +124,12 @@ async function start(){
  cancellation.bindChild(child);
  (receipt.launches??=[]).push({pid:child.pid,profile});
  console.log('NATIVE_DESKTOP_PROBE_LAUNCHED '+JSON.stringify({pid:child.pid,profile,evidence}));
- child.stdout.on('data',b=>{output+=b;observeStartupMilestones();});child.stderr.on('data',b=>{output+=b;observeStartupMilestones();});
+ const launchedChild=child,launchedPid=child.pid;
+ const capture=b=>{
+  const chunk=b.toString();output+=chunk;allRuntimeOutput+=chunk;
+  if(launchedPid===firstStartupPid){firstStartupOutput+=chunk;observeStartupMilestones();}
+ };
+ launchedChild.stdout.on('data',capture);launchedChild.stderr.on('data',capture);
  let endpoint;
  for(let i=0;i<200;i++){
   assert.equal(child.exitCode,null,output);
@@ -166,7 +171,7 @@ async function close(){
  await waitForCandidateStop();
  (receipt.stops??=[]).push({pid:child.pid,exitCode:result.code,signal:result.signal,forced:false,candidateProcessesStopped:true});
  await cancellation.disconnect();browser=undefined;
- await writeFile(join(evidence,'runtime.log'),output);
+ await writeFile(join(evidence,'runtime.log'),allRuntimeOutput);
  cancellation.check();
 }
 async function waitForCandidateStop(){
@@ -828,7 +833,7 @@ try{
  receipt.fixtureStorage=storageEvidence;
  receipt.candidateSha256After=await candidateDigest(app);
  assert.equal(receipt.candidateSha256After,receipt.candidateSha256,'The candidate bundle changed during native desktop verification.');
- assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,`Native window readiness timing was not captured for the first launched process (pid=${firstStartupPid??'unknown'}; main-window-presented-in-current-output=${output.includes('KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY')}; host-ready-in-current-output=${output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')}).`);
+ assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,`Native visible-window timing was not captured for the first launched process (pid=${firstStartupPid??'unknown'}; tab-ready=${firstStartupOutput.includes('KESTREL_CHROMIUM_DESKTOP_TAB_READY')}; visible-window=${firstStartupOutput.includes('KESTREL_CHROMIUM_WINDOW_PRESENTED visible=1 key=1 active=1')}).`);
  assert(Number.isSafeInteger(receipt.performance.timeToFirstUsableTabMs)&&receipt.performance.timeToFirstUsableTabMs>0,'Native first-tab timing was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstWindow)&&receipt.performance.processTreeResidentBytes.firstWindow>0,'Native first-window process-tree RSS was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstUsableTab)&&receipt.performance.processTreeResidentBytes.firstUsableTab>0,'Native first-tab process-tree RSS was not captured.');
@@ -838,6 +843,7 @@ try{
  runCompleted=true;
 }catch(error){
  receipt.failed=String(cancellation.error??error);
+ await writeFile(join(evidence,'runtime.log'),allRuntimeOutput).catch(()=>{});
  const info=await lstat(executable).catch(()=>undefined);
  if(info)receipt.failedCandidateFileState={uid:info.uid,expectedUid:process.getuid(),mode:info.mode,nlink:info.nlink,nlinkType:typeof info.nlink,isFile:info.isFile(),isSymbolicLink:info.isSymbolicLink()};
  if(uiActionPage&&!cancellation.cancelled){receipt.failedUiState=await ownedUiDiagnostics(uiActionPage);await uiActionPage.screenshot({path:join(evidence,'failed-ui.png'),timeout:5000}).catch(()=>{});}
