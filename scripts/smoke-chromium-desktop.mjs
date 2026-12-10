@@ -98,13 +98,13 @@ const server=createServer((req,res)=>{
  <script>window.getSelection=()=>({rangeCount:1,toString:()=>"canary_page_world_spoof_secret"});</script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-let child,browser,output='',uiActionPage,nativeFrame,storageEvidence,runCompleted=false;
+let child,browser,output='',uiActionPage,nativeFrame,storageEvidence,runCompleted=false,firstStartupPid;
 let savedSession,providerEvidence,workspaceEvidence,codexEvidence;
 function observeStartupMilestones(){
  if(launchStartedAt===undefined||!receipt)return;
  const observedAt=performance.now();
  const windowReady=output.match(/KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY pid=(\d+) window=(\d+)/);
- if(receipt.performance.timeToFirstWindowMs===null&&windowReady&&Number(windowReady[1])===child.pid){
+ if(receipt.performance.timeToFirstWindowMs===null&&windowReady&&Number(windowReady[1])===firstStartupPid){
   receipt.performance.timeToFirstWindowMs=Math.round(observedAt-launchStartedAt);
   receipt.performance.processTreeResidentBytes.firstWindow=readProcessTreeResidentBytes(child.pid);
  }
@@ -120,6 +120,7 @@ async function start(){
  output='';
  if(launchStartedAt===undefined)launchStartedAt=performance.now();
  child=spawn(executable,['--kestrel-chromium-desktop','--kestrel-cache-path',profile,'--kestrel-durable-profile',...nativeBrowserFixtureStorageArgs(fixtureStorage),'--remote-debugging-port=0'],{stdio:['ignore','pipe','pipe'],env:nativeBrowserFixtureStorageEnv(fixtureStorage)});
+ if(firstStartupPid===undefined)firstStartupPid=child.pid;
  cancellation.bindChild(child);
  (receipt.launches??=[]).push({pid:child.pid,profile});
  console.log('NATIVE_DESKTOP_PROBE_LAUNCHED '+JSON.stringify({pid:child.pid,profile,evidence}));
@@ -827,7 +828,7 @@ try{
  receipt.fixtureStorage=storageEvidence;
  receipt.candidateSha256After=await candidateDigest(app);
  assert.equal(receipt.candidateSha256After,receipt.candidateSha256,'The candidate bundle changed during native desktop verification.');
- assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,`Native window readiness timing was not captured (main-window-presented=${output.includes('KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY')}, host-ready=${output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')}).`);
+ assert(Number.isSafeInteger(receipt.performance.timeToFirstWindowMs)&&receipt.performance.timeToFirstWindowMs>0,`Native window readiness timing was not captured for the first launched process (pid=${firstStartupPid??'unknown'}; main-window-presented-in-current-output=${output.includes('KESTREL_NATIVE_CHROMIUM_MAIN_WINDOW_READY')}; host-ready-in-current-output=${output.includes('KESTREL_NATIVE_CHROMIUM_HOST_READY')}).`);
  assert(Number.isSafeInteger(receipt.performance.timeToFirstUsableTabMs)&&receipt.performance.timeToFirstUsableTabMs>0,'Native first-tab timing was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstWindow)&&receipt.performance.processTreeResidentBytes.firstWindow>0,'Native first-window process-tree RSS was not captured.');
  assert(Number.isSafeInteger(receipt.performance.processTreeResidentBytes.firstUsableTab)&&receipt.performance.processTreeResidentBytes.firstUsableTab>0,'Native first-tab process-tree RSS was not captured.');
