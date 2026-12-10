@@ -262,7 +262,14 @@ async function probeTabOwnership(context, shellPage, sourcePage, worker) {
 		(payload) => window.kestrel.request(payload), payload,
 	);
 	const query = () => worker.evaluate(() => chrome.tabs.query({}));
-	const queryExact = (url) => worker.evaluate((url) => chrome.tabs.query({ url }), url);
+	// Chrome match patterns do not include a port in the host component. Query
+	// the loopback fixture host with a valid match pattern, then require the
+	// exact server URL in the returned tab list below.
+	const queryExact = (url) => worker.evaluate(
+		({ exactUrl, pattern }) => chrome.tabs.query({ url: [pattern] })
+			.then((tabs) => tabs.filter((tab) => tab.url === exactUrl)),
+		{ exactUrl: url, pattern: "http://127.0.0.1/*" },
+	);
 	const sourceUrl = sourcePage.url();
 	// The page-load marker comes from the renderer, while CEF may publish its
 	// initial target into Chrome's tabs registry on a later UI-thread turn. Both
