@@ -55,6 +55,8 @@ jobs:
         if: matrix.language == 'cpp'
       - name: Build native host and Agent Core for extraction
         if: matrix.language == 'cpp'
+        env:
+          KESTREL_NATIVE_SWIFT_COMPILE_TIMEOUT_MS: "300000"
         run: corepack pnpm build:native-chromium-host
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         id: codeql-results

@@ -4,7 +4,22 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileNativeLocalVaultCrypto, nativeLocalVaultLinkFlags } from "./build-native-local-vault.mjs";
+import { compileNativeLocalVaultCrypto, nativeLocalVaultLinkFlags, nativeLocalVaultSwiftCompileTimeoutMs } from "./build-native-local-vault.mjs";
+
+describe("native local vault compiler timeout", () => {
+ it("keeps the default build timeout bounded", () => {
+  expect(nativeLocalVaultSwiftCompileTimeoutMs({})).toBe(60000);
+ });
+
+ it("accepts the longer CodeQL-instrumented Swift compile timeout", () => {
+  expect(nativeLocalVaultSwiftCompileTimeoutMs({ KESTREL_NATIVE_SWIFT_COMPILE_TIMEOUT_MS: "300000" })).toBe(300000);
+ });
+
+ it("rejects invalid or unbounded timeout values", () => {
+  expect(nativeLocalVaultSwiftCompileTimeoutMs({ KESTREL_NATIVE_SWIFT_COMPILE_TIMEOUT_MS: "0" })).toBe(60000);
+  expect(nativeLocalVaultSwiftCompileTimeoutMs({ KESTREL_NATIVE_SWIFT_COMPILE_TIMEOUT_MS: "600001" })).toBe(60000);
+ });
+});
 
 describe.skipIf(process.platform !== "darwin")("native local vault file safety with injected crypto", () => {
  let temporary, executable, profileRoot;
