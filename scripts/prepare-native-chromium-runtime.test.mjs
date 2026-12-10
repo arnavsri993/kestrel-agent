@@ -11,6 +11,7 @@ import {
 	CEF_SHA256,
 	CEF_URL,
 	CEF_VERSION,
+	nativeChromiumArchiveCurlArguments,
 	nativeChromiumPlatformForTarget,
 	nativeChromiumRuntimeTarExtractArguments,
 } from "./prepare-native-chromium-runtime.mjs";
@@ -61,6 +62,33 @@ it("selects only the pinned macOS arm64, Windows x64, and Linux x64 CEF runtimes
 	expect(() => nativeChromiumPlatformForTarget("win32", "arm64")).toThrow(
 		"Native Chromium CEF is not pinned for win32/arm64.",
 	);
+});
+
+it("downloads pinned CEF archives over HTTP/1.1 with bounded retries and HTTPS redirects", () => {
+	const url = "https://cef-builds.spotifycdn.com/cef.tar.bz2";
+	const args = nativeChromiumArchiveCurlArguments({
+		url,
+		outputPath: "/tmp/cef.tar.bz2",
+		maxTimeSeconds: 600,
+		maxFileSizeBytes: 1024,
+	});
+
+	expect(args).toContain("--http1.1");
+	expect(args).toContain("--retry-all-errors");
+	expect(args).toContain("--retry-max-time");
+	expect(args).toContain("--max-filesize");
+	expect(args).toContain("--proto-redir");
+	expect(args.at(-1)).toBe(url);
+	expect(() => nativeChromiumArchiveCurlArguments({
+		url: "http://cef-builds.spotifycdn.com/cef.tar.bz2",
+		outputPath: "/tmp/cef.tar.bz2",
+		maxTimeSeconds: 600,
+	})).toThrow("Native Chromium archives must use HTTPS.");
+	expect(() => nativeChromiumArchiveCurlArguments({
+		url,
+		outputPath: "/tmp/cef.tar.bz2",
+		maxTimeSeconds: 3601,
+	})).toThrow("Native Chromium archive timeout must be between 1 and 3600 seconds.");
 });
 
 it.skipIf(process.platform === "win32")("preserves upstream CEF file modes while extracting under restrictive umasks", () => {

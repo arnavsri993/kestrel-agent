@@ -59,6 +59,47 @@ export function nativeChromiumPlatformForTarget(platform, arch) {
 	return target;
 }
 
+export function nativeChromiumArchiveCurlArguments({
+	url,
+	outputPath,
+	maxTimeSeconds,
+	maxFileSizeBytes,
+}) {
+	if (typeof url !== "string" || new URL(url).protocol !== "https:")
+		throw new TypeError("Native Chromium archives must use HTTPS.");
+	if (typeof outputPath !== "string" || !outputPath.trim())
+		throw new TypeError("Native Chromium archive output path is required.");
+	if (!Number.isSafeInteger(maxTimeSeconds) || maxTimeSeconds < 1 || maxTimeSeconds > 3600)
+		throw new RangeError("Native Chromium archive timeout must be between 1 and 3600 seconds.");
+	if (maxFileSizeBytes !== undefined &&
+		(!Number.isSafeInteger(maxFileSizeBytes) || maxFileSizeBytes < 1))
+		throw new RangeError("Native Chromium archive size limit must be a positive safe integer.");
+
+	const arguments_ = [
+		"--fail",
+		"--silent",
+		"--show-error",
+		"--http1.1",
+		"--location",
+		"--retry",
+		"5",
+		"--retry-connrefused",
+		"--retry-all-errors",
+		"--retry-max-time",
+		"300",
+		"--max-time",
+		String(maxTimeSeconds),
+		"--proto",
+		"=https",
+		"--proto-redir",
+		"=https",
+	];
+	if (maxFileSizeBytes !== undefined)
+		arguments_.push("--max-filesize", String(maxFileSizeBytes));
+	arguments_.push("--output", outputPath, url);
+	return arguments_;
+}
+
 export const CEF_PLATFORM = "macosarm64";
 export const CEF_ARCHIVE_PIN = CEF_STANDARD_ARCHIVE_PINS[CEF_PLATFORM];
 export const CEF_ARCHIVE = CEF_ARCHIVE_PIN.archive;
@@ -112,23 +153,12 @@ async function downloadArchive(cachePath, pin, url) {
 	const temporaryDirectory = await mkdtemp(join(dirname(cachePath), ".cef-download-"));
 	const temporaryPath = join(temporaryDirectory, pin.archive);
 	try {
-		run("curl", [
-			"--fail",
-			"--silent",
-			"--show-error",
-			"--retry",
-			"3",
-			"--retry-connrefused",
-			"--max-time",
-			"900",
-			"--max-filesize",
-			String(pin.size),
-			"--proto",
-			"=https",
-			"--output",
-			temporaryPath,
+		run("curl", nativeChromiumArchiveCurlArguments({
 			url,
-		]);
+			outputPath: temporaryPath,
+			maxTimeSeconds: 900,
+			maxFileSizeBytes: pin.size,
+		}));
 		const downloaded = await digestFile(temporaryPath);
 		if (
 			downloaded.size !== pin.size ||

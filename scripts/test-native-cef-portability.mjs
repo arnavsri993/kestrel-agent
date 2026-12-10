@@ -6,6 +6,7 @@ import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nativeChromiumArchiveCurlArguments } from "./prepare-native-chromium-runtime.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cmake = process.env.CMAKE?.trim() || "cmake";
@@ -65,11 +66,11 @@ async function ensureArchive() {
 		const downloadPath = `${archivePath}.download-${process.pid}`;
 		const url = `https://cef-builds.spotifycdn.com/${encodeURIComponent(target.archive)}`;
 		try {
-			run("curl", [
-				"--fail", "--silent", "--show-error", "--location", "--retry", "3",
-				"--max-time", "600", "--proto", "=https", "--proto-redir", "=https",
-				"--output", downloadPath, url,
-			]);
+			run("curl", nativeChromiumArchiveCurlArguments({
+				url,
+				outputPath: downloadPath,
+				maxTimeSeconds: 600,
+			}));
 			assert.equal(await sha256(downloadPath), target.sha256,
 				"Pinned CEF distribution checksum did not match.");
 			await rename(downloadPath, archivePath);
