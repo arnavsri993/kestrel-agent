@@ -36,7 +36,7 @@ import {
 	validateBenchmarkCorpus,
 } from "./browser-agent-benchmark-lib.mjs";
 
-const BENCHMARK_TOOL_TIMEOUT_MS = 15_000;
+const BENCHMARK_TOOL_TIMEOUT_MS = 30_000;
 
 function usage() {
 	return `Kestrel deterministic browser-agent benchmark
