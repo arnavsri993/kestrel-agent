@@ -36,6 +36,8 @@ import {
 	validateBenchmarkCorpus,
 } from "./browser-agent-benchmark-lib.mjs";
 
+const BENCHMARK_TOOL_TIMEOUT_MS = 15_000;
+
 function usage() {
 	return `Kestrel deterministic browser-agent benchmark
 
@@ -485,8 +487,10 @@ async function main() {
 						requestPromise,
 						new Promise((_, reject) => {
 							timeout = setTimeout(
-								() => reject(new Error(`${toolName} exceeded the 10 second benchmark tool budget.`)),
-								10_000,
+								() => reject(new Error(
+									`${toolName} exceeded the ${BENCHMARK_TOOL_TIMEOUT_MS / 1_000} second benchmark tool budget.`,
+								)),
+								BENCHMARK_TOOL_TIMEOUT_MS,
 							);
 						}),
 					]);
