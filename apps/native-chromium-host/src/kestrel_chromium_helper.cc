@@ -2,6 +2,10 @@
 #include <iostream>
 #include <string>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include "include/cef_app.h"
 #if defined(__APPLE__)
 #include "include/cef_sandbox_mac.h"
@@ -46,7 +50,11 @@ int main(int argc, char* argv[]) {
   if (!no_sandbox) windows_sandbox_info = sandbox_info.sandbox_info();
 #endif
 
+#if defined(_WIN32)
+  CefMainArgs main_args(GetModuleHandle(nullptr));
+#else
   CefMainArgs main_args(argc, argv);
+#endif
   bool extension_workbench = false;
   bool user_extensions_enabled = false;
   std::string trusted_shell_url;

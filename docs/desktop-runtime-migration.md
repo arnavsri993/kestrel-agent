@@ -142,6 +142,15 @@ build compiles this helper with the shared app, bridge, window delegates, and
 Rust host-entry link probe. It does not launch a Kestrel browser process or
 establish a Linux/Windows Kestrel window host or installer.
 
+A Windows x64 GNU-target compile on 2026-12-10 built the pinned CEF helper,
+shared app, bridge, window delegates, and C++ host-entry probe using Zig 0.17.1
+(SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`)
+and the CEF 158 Windows minimal archive (SHA-256
+`023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af`). It
+caught the Windows `CefMainArgs` mismatch; the helper now uses CEF's
+`HINSTANCE` entry form. This cross-compile does not replace a native Windows
+MSVC build, CEF link, sandbox runtime check, app launch, or installer test.
+
 The production host now calls a shared Rust C ABI facade for CEF lifecycle,
 startup and sandbox policy, external URL checks, profile reservation, and
 privileged bridge checks. The Rust facade sequences CEF loop exit, a synchronous
