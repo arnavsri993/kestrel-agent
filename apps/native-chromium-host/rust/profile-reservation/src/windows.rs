@@ -13,10 +13,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
-    EqualSid, GetAce, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
-    IsValidAcl, IsValidSecurityDescriptor, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid,
-    WinCreatorOwnerSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER,
-    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
+    AclSizeInformation, EqualSid, GetAce, GetAclInformation, GetSecurityDescriptorDacl,
+    GetSecurityDescriptorOwner, GetTokenInformation, IsValidAcl, IsValidSecurityDescriptor,
+    IsValidSid, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerSid,
+    WinLocalSystemSid, ACE_HEADER, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, GetFileInformationByHandle, GetFileSizeEx, LockFileEx, BY_HANDLE_FILE_INFORMATION,
@@ -31,6 +32,34 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const ACCESS_DENIED_ACE_TYPE: u8 = 1;
 const MAX_PROFILE_PATH_UNITS: usize = 32_760;
+const SID_REVISION: u8 = 1;
+const SID_MAX_SUB_AUTHORITIES: u8 = 15;
+const SID_HEADER_SIZE: usize = 8;
+const ACE_HEADER_SIZE: usize = size_of::<ACE_HEADER>();
+const ACCESS_ALLOWED_ACE_SID_OFFSET: usize = ACE_HEADER_SIZE + size_of::<u32>();
+const MAX_ACCESS_ALLOWED_ACE_SIZE: usize = ACCESS_ALLOWED_ACE_SID_OFFSET
+    + SID_HEADER_SIZE
+    + size_of::<u32>() * SID_MAX_SUB_AUTHORITIES as usize;
+
+fn allowed_ace_sid_range(ace: &[u8]) -> Option<std::ops::Range<usize>> {
+    if ace.len() < ACCESS_ALLOWED_ACE_SID_OFFSET + SID_HEADER_SIZE
+        || ace[0] != ACCESS_ALLOWED_ACE_TYPE
+        || u16::from_ne_bytes([ace[2], ace[3]]) as usize != ace.len()
+    {
+        return None;
+    }
+
+    let sid_start = ACCESS_ALLOWED_ACE_SID_OFFSET;
+    let sid_header = ace.get(sid_start..sid_start + SID_HEADER_SIZE)?;
+    let sub_authorities = sid_header[1];
+    if sid_header[0] != SID_REVISION || sub_authorities > SID_MAX_SUB_AUTHORITIES {
+        return None;
+    }
+
+    let sid_length = SID_HEADER_SIZE + size_of::<u32>() * sub_authorities as usize;
+    let sid_end = sid_start.checked_add(sid_length)?;
+    (sid_end == ace.len()).then_some(sid_start..sid_end)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileIdentity {
@@ -199,7 +228,7 @@ fn trusted_sid(
     sid: windows_sys::Win32::Security::PSID,
     user: windows_sys::Win32::Security::PSID,
 ) -> bool {
-    if sid.is_null() {
+    if sid.is_null() || user.is_null() || unsafe { IsValidSid(sid) == 0 || IsValidSid(user) == 0 } {
         return false;
     }
     unsafe {
@@ -267,10 +296,19 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                 &mut dacl_defaulted,
             ) != 0
     };
+    let mut dacl_information = unsafe { zeroed::<ACL_SIZE_INFORMATION>() };
     let dacl_valid = descriptor_valid
         && dacl_present != 0
         && !descriptor_dacl.is_null()
-        && unsafe { IsValidAcl(descriptor_dacl) != 0 };
+        && unsafe { IsValidAcl(descriptor_dacl) != 0 }
+        && unsafe {
+            GetAclInformation(
+                descriptor_dacl,
+                (&mut dacl_information as *mut ACL_SIZE_INFORMATION).cast(),
+                size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            ) != 0
+        };
     let mut safe = descriptor_valid
         && !owner.is_null()
         && !user.is_null()
@@ -287,9 +325,7 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
     }
 
     if safe {
-        // SAFETY: GetSecurityInfo owns this descriptor until LocalFree, the
-        // descriptor API returned this DACL, and IsValidAcl validated it.
-        let count = unsafe { (*descriptor_dacl).AceCount };
+        let count = dacl_information.AceCount;
         for index in 0..count {
             let mut ace_pointer = null_mut();
             if unsafe { GetAce(descriptor_dacl, index as u32, &mut ace_pointer) } == 0
@@ -299,15 +335,55 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                 break;
             }
             // SAFETY: IsValidAcl validated the ACE table and GetAce succeeded
-            // for this index in the DACL's validated AceCount.
-            let header = unsafe { &*ace_pointer.cast::<ACE_HEADER>() };
-            match header.AceType {
+            // for this index in the validated AceCount, so the ACE header is
+            // readable. Copying bytes avoids creating a Rust reference to
+            // storage owned by the Windows security descriptor.
+            let mut header = [0u8; ACE_HEADER_SIZE];
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    ace_pointer.cast::<u8>(),
+                    header.as_mut_ptr(),
+                    header.len(),
+                );
+            }
+            let ace_size = u16::from_ne_bytes([header[2], header[3]]) as usize;
+            if ace_size < ACE_HEADER_SIZE || ace_size % size_of::<u32>() != 0 {
+                safe = false;
+                break;
+            }
+            match header[0] {
                 ACCESS_DENIED_ACE_TYPE => {}
                 ACCESS_ALLOWED_ACE_TYPE => {
-                    // SAFETY: the validated ACL identifies this entry as an
-                    // ACCESS_ALLOWED_ACE and GetAce returned its storage.
-                    let ace = unsafe { &*ace_pointer.cast::<ACCESS_ALLOWED_ACE>() };
-                    let sid = std::ptr::addr_of!(ace.SidStart).cast_mut().cast();
+                    if ace_size > MAX_ACCESS_ALLOWED_ACE_SIZE
+                        || ace_size < ACCESS_ALLOWED_ACE_SID_OFFSET + SID_HEADER_SIZE
+                    {
+                        safe = false;
+                        break;
+                    }
+                    let mut ace = [0u8; MAX_ACCESS_ALLOWED_ACE_SIZE];
+                    // SAFETY: IsValidAcl and GetAce validated this ACE, its
+                    // header declares an aligned size within the bounded
+                    // ACCESS_ALLOWED_ACE representation, and the ACL owns the
+                    // bytes until the descriptor is freed below.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            ace_pointer.cast::<u8>(),
+                            ace.as_mut_ptr(),
+                            ace_size,
+                        );
+                    }
+                    let Some(sid_range) = allowed_ace_sid_range(&ace[..ace_size]) else {
+                        safe = false;
+                        break;
+                    };
+                    // SAFETY: the validated ACE contains the complete SID
+                    // range checked above and remains owned by the descriptor.
+                    let sid = unsafe {
+                        ace_pointer
+                            .cast::<u8>()
+                            .add(sid_range.start)
+                            .cast::<c_void>()
+                    };
                     if !trusted_sid(sid, user) {
                         #[cfg(test)]
                         eprintln!("ACL rejected an untrusted allow ACE at index {index}");
@@ -318,7 +394,7 @@ fn private_acl(handle: HANDLE, token_information: &[usize]) -> bool {
                 _ => {
                     // Unknown or conditional allow ACEs fail closed.
                     #[cfg(test)]
-                    eprintln!("ACL rejected ACE type {} at index {index}", header.AceType);
+                    eprintln!("ACL rejected ACE type {} at index {index}", header[0]);
                     safe = false;
                     break;
                 }
@@ -576,7 +652,10 @@ pub unsafe fn release(handle: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
-    use super::{acquire, current_user_token_information, lock_file_path, user_sid, wide_path};
+    use super::{
+        acquire, allowed_ace_sid_range, current_user_token_information, lock_file_path, user_sid,
+        wide_path,
+    };
     use crate::{ERROR_BUSY, ERROR_UNSAFE};
     use std::fs;
     use std::io::ErrorKind;
@@ -683,6 +762,38 @@ mod tests {
 
     fn path_bytes(profile: &Path) -> &[u8] {
         profile.to_str().expect("UTF-8 temporary path").as_bytes()
+    }
+
+    fn one_sub_authority_allowed_ace() -> Vec<u8> {
+        // ACCESS_ALLOWED_ACE header and mask followed by SID S-1-5-18.
+        let mut ace = vec![0u8; 20];
+        ace[0] = 0;
+        let ace_size = ace.len() as u16;
+        ace[2..4].copy_from_slice(&ace_size.to_ne_bytes());
+        ace[8] = 1;
+        ace[9] = 1;
+        ace[14] = 5;
+        ace[16..20].copy_from_slice(&18u32.to_ne_bytes());
+        ace
+    }
+
+    #[test]
+    fn validates_the_complete_allowed_ace_sid_before_reading_it() {
+        let ace = one_sub_authority_allowed_ace();
+        assert_eq!(allowed_ace_sid_range(&ace), Some(8..20));
+
+        let mut truncated = ace.clone();
+        truncated[2..4].copy_from_slice(&16u16.to_ne_bytes());
+        truncated.truncate(16);
+        assert_eq!(allowed_ace_sid_range(&truncated), None);
+
+        let mut invalid_revision = ace.clone();
+        invalid_revision[8] = 2;
+        assert_eq!(allowed_ace_sid_range(&invalid_revision), None);
+
+        let mut excessive_sub_authorities = ace.clone();
+        excessive_sub_authorities[9] = 16;
+        assert_eq!(allowed_ace_sid_range(&excessive_sub_authorities), None);
     }
 
     #[test]
