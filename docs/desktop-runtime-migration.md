@@ -150,6 +150,9 @@ and the CEF 158 Windows minimal archive (SHA-256
 caught the Windows `CefMainArgs` mismatch; the helper now uses CEF's
 `HINSTANCE` entry form. This cross-compile does not replace a native Windows
 MSVC build, CEF link, sandbox runtime check, app launch, or installer test.
+The six Rust host crates also pass `cargo check --locked --target
+x86_64-pc-windows-msvc` on this Linux executor; that checks the Rust source but
+does not link or run the Windows libraries.
 
 The production host now calls a shared Rust C ABI facade for CEF lifecycle,
 startup and sandbox policy, external URL checks, profile reservation, and
