@@ -7,6 +7,36 @@ from a private first-party MV3 extension. The agent companion uses Chromium's
 side panel. There is no AppKit window reparenting, clipped duplicate shell, or
 Electron process in this path.
 
+## Exact-head packaged native checkpoint — 2026-12-11
+
+At head `3bdc7dfa4b965c5f03bbf9ef8652858251119fd6`, CI run
+[48851778037](https://github.com/arnavsri993/kestrel-agent/actions/runs/48851778037)
+passed the macOS native renderer/Core, durable restart, isolated browsing,
+Store install/toggle/restart, reviewed history transfer, packaged autofill,
+approval-gated browser action, and Electron-free bundle checks. Rust CEF
+components passed on Windows and Ubuntu. CodeQL run
+[48851777967](https://github.com/arnavsri993/kestrel-agent/actions/runs/48851777967)
+passed JavaScript/TypeScript, C++, and Rust analysis. The CEF security-currency
+job failed, and the separate packaged desktop regression job was still queued
+when these results were checked.
+
+The disposable Apple Silicon candidate bundle SHA-256 was
+`844d43834f154673957c50f04b9c9bbc5d10c31c8678ba997751a2fbed56ce95`; its
+executable SHA-256 was
+`1d06eb2e1feac2ff7f1de6b3cfbceaaa5c4563c6abf6746d8a2fd237fc50f10c`. Its
+packaged browser action opened and selected one loopback fixture page after a
+visible one-time approval. The provider was a deterministic test fixture, so
+this does not verify a real configured model. The receipt measured 1,304 ms to
+the first window and 8,639 ms to the first usable tab, with process-tree RSS of
+1,108,082,688 bytes and 1,536,393,216 bytes at those points. The Linux and
+Windows Electron baseline artifacts from this run cannot be compared with this
+macOS native measurement; neither platform has a packaged Kestrel window yet.
+
+The candidate was not installed over `/Applications/Kestrel.app`. No Windows
+or Linux Kestrel package, real-model workflow, signed upgrade or rollback, or
+canonical Mac cutover was verified. No user profile, credential, or provider
+login was accessed or changed.
+
 ## Chromium security currency — 2026-12-10
 
 The [official CEF build index](https://cef-builds.spotifycdn.com/index.json)
