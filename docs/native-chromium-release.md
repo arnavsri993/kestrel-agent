@@ -27,6 +27,26 @@ backport map. Refresh the CEF runtime and repeat the advisory, sandbox, and
 packaged-app checks before shipping. This check does not upgrade an installed
 app or touch a profile.
 
+## Cross-platform verification — 2026-12-11
+
+At exact head `a9f21d1`, CI run
+[48694402850](https://github.com/arnavsri993/kestrel-agent/actions/runs/48694402850)
+passed native renderer/Core browsing, Store install/toggle/restart, the approved
+action in the packaged native UI, and packaged autofill. The only failed job is
+the CEF security-currency gate above. The same run passed Rust native Chromium
+component jobs on Windows x64 and Ubuntu x64, including the CEF wrapper build
+and cross-platform CEF/Rust host-boundary probes.
+
+On the Linux x64 cloud workspace, `corepack pnpm test:native-cef-portability`
+passed and `corepack pnpm build:native-chromium-wrapper` built the official
+CEF C++ wrapper. The verified Linux archive was CEF
+`158.0.7+g8900448+chromium-158.0.8127.108`, SHA256
+`aa7b76bc8cf7f326c79ae270cc34a3c5bae480ed698f0b8e4e899e6f91a322da`.
+These checks cover the shared CEF/Rust boundary and CEF wrapper only; they do
+not build or launch a Kestrel Linux window or installer. The current CEF index
+has no CEF 159 package for macOS arm64, Windows x64, or Linux x64, so the
+security release gate remains blocked.
+
 ## Current Store and app status — 2026-12-05
 
 The official [uBlock Origin Lite listing](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) reports version `2026.1127.1828`, updated December 1. The older retained generated Store checkpoints no longer have their temporary profile directories, so they cannot be resumed for a version-upgrade check.
