@@ -166,6 +166,10 @@ host-facing Rust boundary. CEF callback objects and the macOS process/window
 integration are still C++ and Objective-C++, so this is an integration step
 rather than a Rust app entrypoint.
 
+The six native Rust crates share the `apps/native-chromium-host/rust` Cargo
+workspace and one audited lockfile. Existing crate-level `--manifest-path`
+commands remain supported for focused tests and static-library builds.
+
 The CEF `CefBrowserViewDelegate` and `CefWindowDelegate` implementations and
 the top-level `CefWindow` factory live in a CEF-only C++ translation unit. The
 macOS Objective-C++ host supplies callbacks for global window state,

@@ -1,0 +1,10 @@
+[workspace]
+members = [
+    "bridge-policy",
+    "chromium-cef-lifecycle",
+    "chromium-startup-policy",
+    "external-url-policy",
+    "native-host-entry",
+    "profile-reservation",
+]
+resolver = "2"
