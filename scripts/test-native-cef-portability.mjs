@@ -13,12 +13,12 @@ const cmake = process.env.CMAKE?.trim() || "cmake";
 const cargo = process.env.CARGO?.trim() || "cargo";
 const cefVersion = "158.0.7+g8900448+chromium-158.0.8127.108";
 const rustStaticLibraries = [
-	["native-host-entry", "kestrel_native_host_entry", "KESTREL_RUST_HOST_ENTRY"],
-	["external-url-policy", "kestrel_native_external_url_policy", "KESTREL_RUST_EXTERNAL_URL_POLICY"],
-	["chromium-startup-policy", "kestrel_native_chromium_startup_policy", "KESTREL_RUST_CHROMIUM_STARTUP_POLICY"],
-	["chromium-cef-lifecycle", "kestrel_native_chromium_cef_lifecycle", "KESTREL_RUST_CEF_LIFECYCLE"],
-	["profile-reservation", "kestrel_native_profile_reservation", "KESTREL_RUST_PROFILE_RESERVATION"],
-	["bridge-policy", "kestrel_native_bridge_policy", "KESTREL_RUST_BRIDGE_POLICY"],
+	["kestrel_native_host_entry", "KESTREL_RUST_HOST_ENTRY"],
+	["kestrel_native_external_url_policy", "KESTREL_RUST_EXTERNAL_URL_POLICY"],
+	["kestrel_native_chromium_startup_policy", "KESTREL_RUST_CHROMIUM_STARTUP_POLICY"],
+	["kestrel_native_chromium_cef_lifecycle", "KESTREL_RUST_CEF_LIFECYCLE"],
+	["kestrel_native_profile_reservation", "KESTREL_RUST_PROFILE_RESERVATION"],
+	["kestrel_native_bridge_policy", "KESTREL_RUST_BRIDGE_POLICY"],
 ];
 const targets = {
 	linux: {
@@ -98,12 +98,12 @@ try {
 	assert.ok(versionHeader.includes("#define CEF_VERSION \"" + cefVersion + "\""),
 		"Extracted CEF headers did not match the pinned version.");
 	await access(join(cefRoot, "include", "cef_app.h"));
+	run(cargo, [
+		"build", "--locked", "--release", "--manifest-path",
+		join(root, "apps", "native-chromium-host", "rust", "Cargo.toml"), "--workspace",
+	], { env: { ...process.env, CARGO_TARGET_DIR: rustTargetRoot } });
 	const cargoArguments = [];
-	for (const [crate, library, variable] of rustStaticLibraries) {
-		run(cargo, [
-			"build", "--locked", "--release", "--manifest-path",
-			join(root, "apps", "native-chromium-host", "rust", crate, "Cargo.toml"),
-		], { env: { ...process.env, CARGO_TARGET_DIR: rustTargetRoot } });
+	for (const [library, variable] of rustStaticLibraries) {
 		const libraryPath = rustStaticLibraryPath(library);
 		await access(libraryPath);
 		cargoArguments.push(`-D${variable}=${libraryPath}`);

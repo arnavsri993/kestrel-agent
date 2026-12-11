@@ -247,18 +247,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/external-url-policy/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/external-url-policy/Cargo.toml
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/chromium-startup-policy/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/chromium-startup-policy/Cargo.toml
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/chromium-cef-lifecycle/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/chromium-cef-lifecycle/Cargo.toml
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/profile-reservation/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/profile-reservation/Cargo.toml
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/bridge-policy/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/bridge-policy/Cargo.toml
-      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
-      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/native-host-entry/Cargo.toml
+      - run: cargo test --locked --manifest-path apps/native-chromium-host/rust/Cargo.toml --workspace
+      - run: cargo build --locked --release --manifest-path apps/native-chromium-host/rust/Cargo.toml --workspace
       - name: Compile shared CEF components and link the Rust host boundary
         run: corepack pnpm test:native-cef-portability
       - name: Verify cross-platform CEF wrapper build plan
