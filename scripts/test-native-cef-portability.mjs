@@ -6,12 +6,15 @@ import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nativeChromiumArchiveCurlArguments } from "./prepare-native-chromium-runtime.mjs";
+import {
+	CEF_VERSION,
+	nativeChromiumArchiveCurlArguments,
+} from "./prepare-native-chromium-runtime.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cmake = process.env.CMAKE?.trim() || "cmake";
 const cargo = process.env.CARGO?.trim() || "cargo";
-const cefVersion = "158.0.7+g8900448+chromium-158.0.8127.108";
+const cefVersion = CEF_VERSION;
 const rustStaticLibraries = [
 	["kestrel_native_host_entry", "KESTREL_RUST_HOST_ENTRY"],
 	["kestrel_native_external_url_policy", "KESTREL_RUST_EXTERNAL_URL_POLICY"],
