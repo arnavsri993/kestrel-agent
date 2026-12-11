@@ -2355,6 +2355,72 @@
   }
 }
 
+/* At 200% zoom the renderer's CSS viewport can be shorter than the browser
+ * chrome above it. Keep the empty-state actions in view instead of clipping
+ * them behind the mapbar or the stage's overflow boundary. */
+@media (max-width: 520px) and (max-height: 420px) {
+  .agent-universe-mapbar {
+    padding: 5px 8px;
+  }
+
+  .agent-universe-workspace.is-empty .agent-universe-map-actions {
+    display: none;
+  }
+
+  .agent-universe-map-identity {
+    padding: 2px 7px;
+  }
+
+  .agent-universe-map-summary,
+  .agent-universe-empty-state p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .agent-universe-empty-state {
+    position: absolute;
+    inset: 38px 8px 4px;
+    align-content: start;
+    justify-items: start;
+    width: auto;
+    max-width: none;
+    gap: 4px;
+    margin: 0;
+    padding: 4px 8px;
+    border-top: 0;
+    background: transparent;
+  }
+
+  .agent-universe-empty-mark {
+    display: none;
+  }
+
+  .agent-universe-empty-state h2 {
+    font-size: 13px;
+    line-height: 1.1;
+  }
+
+  .agent-universe-empty-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    width: min(150px, 100%);
+  }
+
+  .agent-universe-empty-actions > .ui-button {
+    min-height: 24px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+}
+
 
 .persistent-agent-settings {
   width: min(38rem, calc(100vw - 2rem));

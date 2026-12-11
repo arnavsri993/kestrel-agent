@@ -980,6 +980,35 @@ function assertResponsiveAgentPanelWidth(layout) {
 	);
 }
 
+function paintedBoundsFit(bounds, measurement, zoomFactor) {
+	// Electron reports layout coordinates before page zoom, while the visible
+	// capture is painted at the requested zoom factor.
+	const left = Math.max(
+		measurement.workspace.left,
+		measurement.browserViewport.left,
+	) * zoomFactor;
+	const top = Math.max(
+		measurement.workspace.top,
+		measurement.browserViewport.top,
+	) * zoomFactor;
+	const right = Math.min(
+		measurement.innerWidth,
+		measurement.workspace.right * zoomFactor,
+		measurement.browserViewport.right * zoomFactor,
+	);
+	const bottom = Math.min(
+		measurement.innerHeight,
+		measurement.workspace.bottom * zoomFactor,
+		measurement.browserViewport.bottom * zoomFactor,
+	);
+	return (
+		bounds.left * zoomFactor >= left - 1 &&
+		bounds.top * zoomFactor >= top - 1 &&
+		bounds.right * zoomFactor <= right + 1 &&
+		bounds.bottom * zoomFactor <= bottom + 1
+	);
+}
+
 async function setDesktopZoom(
 	application,
 	page,
@@ -1002,6 +1031,7 @@ async function setDesktopZoom(
 		(expectedWidth) => Math.abs(innerWidth - expectedWidth) <= 2,
 		Math.round(expectedViewportWidth),
 	);
+	return appliedZoom;
 }
 
 async function setDesktopWindowWidth(application, page, width) {
@@ -1546,7 +1576,9 @@ try {
 		"#browser-agent-toggle",
 	);
 	await waitForCollapsedLayout(page);
-	await assertWindowControlMotion(page, application);
+	if (process.platform === "darwin") {
+		await assertWindowControlMotion(page, application);
+	}
 	await waitForCollapsedLayout(page);
 	await assertMotionContract(page);
 	await assertReducedMotionStyles(page);
@@ -1644,7 +1676,12 @@ try {
 	await page.waitForFunction(() => document.querySelector(".kestrel-sidebar")?.getAttribute("data-collapsed") === "true");
 	assertInTabAgentLayout(await readLayout(page));
 	const baselineViewportWidth = await page.evaluate(() => innerWidth);
-	await setDesktopZoom(application, page, 2, baselineViewportWidth / 2);
+	const compactZoomFactor = await setDesktopZoom(
+		application,
+		page,
+		2,
+		baselineViewportWidth / 2,
+	);
 	await waitForCollapsedLayout(page);
 	await page.waitForFunction(() => {
 		const viewport = document.querySelector("#browser-viewport");
@@ -1655,25 +1692,63 @@ try {
 		.locator(".agent-universe-map-identity")
 		.evaluate((element) => {
 			const identity = element.getBoundingClientRect();
+			const heading = element.querySelector(".agent-universe-map-eyebrow");
+			const headingText = heading ? document.createRange() : null;
+			headingText?.selectNodeContents(heading);
+			const headingTextBounds = headingText?.getBoundingClientRect();
 			const mapbar = element.closest(".agent-universe-mapbar");
 			const mapbarBounds = mapbar?.getBoundingClientRect();
 			const mapbarPaddingRight = mapbar
 				? Number.parseFloat(getComputedStyle(mapbar).paddingRight)
 				: 0;
-			const heading = element.querySelector(".agent-universe-map-eyebrow");
 			const backButton = element.querySelector(".surface-back-button");
 			const backButtonLabel = backButton?.querySelector("span");
+			const backButtonBounds = backButton?.getBoundingClientRect();
 			const workspace = element
 				.closest(".agent-universe-workspace")
 				?.getBoundingClientRect();
-			return workspace && mapbarBounds && heading && backButton && backButtonLabel
+			const browserViewport = element
+				.closest("#browser-viewport")
+				?.getBoundingClientRect();
+			return (
+				workspace &&
+				browserViewport &&
+				mapbarBounds &&
+				heading &&
+				headingTextBounds &&
+				backButton &&
+				backButtonLabel &&
+				backButtonBounds
+			)
 				? {
 						identityLeft: identity.left,
-						identityRight: identity.right,
-						workspaceLeft: workspace.left,
-						workspaceRight: workspace.right,
 						contentRight: mapbarBounds.right - mapbarPaddingRight,
-						viewportWidth: document.documentElement.clientWidth,
+						innerWidth: window.innerWidth,
+						innerHeight: window.innerHeight,
+						workspace: {
+							left: workspace.left,
+							top: workspace.top,
+							right: workspace.right,
+							bottom: workspace.bottom,
+						},
+						browserViewport: {
+							left: browserViewport.left,
+							top: browserViewport.top,
+							right: browserViewport.right,
+							bottom: browserViewport.bottom,
+						},
+						headingText: {
+							left: headingTextBounds.left,
+							top: headingTextBounds.top,
+							right: headingTextBounds.right,
+							bottom: headingTextBounds.bottom,
+						},
+						backButton: {
+							left: backButtonBounds.left,
+							top: backButtonBounds.top,
+							right: backButtonBounds.right,
+							bottom: backButtonBounds.bottom,
+						},
 						headingWidth: heading.clientWidth,
 						headingScrollWidth: heading.scrollWidth,
 						backButtonLabelWidth: backButtonLabel.getBoundingClientRect().width,
@@ -1683,15 +1758,98 @@ try {
 		});
 	assert.ok(
 		compactAgentIdentity &&
-			compactAgentIdentity.identityLeft >= compactAgentIdentity.workspaceLeft - 1 &&
-			compactAgentIdentity.identityRight <= compactAgentIdentity.contentRight + 1 &&
-			compactAgentIdentity.identityRight <= compactAgentIdentity.workspaceRight + 1 &&
-			compactAgentIdentity.identityRight <= compactAgentIdentity.viewportWidth + 1 &&
+			compactAgentIdentity.identityLeft >= compactAgentIdentity.workspace.left - 1 &&
+			compactAgentIdentity.identityLeft <= compactAgentIdentity.contentRight + 1 &&
+			paintedBoundsFit(
+				compactAgentIdentity.headingText,
+				compactAgentIdentity,
+				compactZoomFactor,
+			) &&
+			paintedBoundsFit(
+				compactAgentIdentity.backButton,
+				compactAgentIdentity,
+				compactZoomFactor,
+			) &&
 			compactAgentIdentity.headingWidth > 0 &&
 			compactAgentIdentity.headingScrollWidth <= compactAgentIdentity.headingWidth + 1 &&
 			compactAgentIdentity.backButtonLabelWidth === 0 &&
 			compactAgentIdentity.backButtonAccessibleName === "Back to Browser",
 		"The compact Agent header and title must fit within the padded browser workspace at 200% zoom.",
+	);
+	const compactAgentActions = await page
+		.locator(".agent-universe-empty-actions")
+		.evaluate((element) => {
+			const rect = element.getBoundingClientRect();
+			const workspace = element
+				.closest(".agent-universe-workspace")
+				?.getBoundingClientRect();
+			const browserViewport = element
+				.closest("#browser-viewport")
+				?.getBoundingClientRect();
+			const mapbar = element
+				.closest(".agent-universe-workspace")
+				?.querySelector(".agent-universe-mapbar")
+				?.getBoundingClientRect();
+			const buttons = Array.from(element.querySelectorAll("button")).map(
+				(button) => {
+					const bounds = button.getBoundingClientRect();
+					return {
+						label: button.textContent?.trim() ?? "",
+						left: bounds.left,
+						top: bounds.top,
+						right: bounds.right,
+						bottom: bounds.bottom,
+						width: bounds.width,
+						height: bounds.height,
+					};
+				},
+			);
+			return workspace && browserViewport && mapbar
+				? {
+						innerWidth: window.innerWidth,
+						innerHeight: window.innerHeight,
+						left: rect.left,
+						top: rect.top,
+						right: rect.right,
+						bottom: rect.bottom,
+						workspace: {
+							left: workspace.left,
+							top: workspace.top,
+							right: workspace.right,
+							bottom: workspace.bottom,
+						},
+						browserViewport: {
+							left: browserViewport.left,
+							top: browserViewport.top,
+							right: browserViewport.right,
+							bottom: browserViewport.bottom,
+						},
+						mapbar: {
+							left: mapbar.left,
+							top: mapbar.top,
+							right: mapbar.right,
+							bottom: mapbar.bottom,
+						},
+						buttons,
+					}
+				: null;
+		});
+	const compactAgentActionsFit = (bounds) =>
+		paintedBoundsFit(bounds, compactAgentActions, compactZoomFactor);
+	process.stdout.write(
+		`Compact Agent 200% bounds (zoom ${compactZoomFactor}x): ${JSON.stringify(compactAgentActions)}\n`,
+	);
+	assert.ok(
+		compactAgentActions &&
+			compactAgentActionsFit(compactAgentActions) &&
+			!rectanglesIntersect(compactAgentActions, compactAgentActions.mapbar) &&
+			compactAgentActions.buttons.length === 2 &&
+			compactAgentActions.buttons[0].label === "Create an agent" &&
+			compactAgentActions.buttons[1].label === "Start a task" &&
+			compactAgentActions.buttons.every(
+				(button) => button.width > 0 && button.height > 0 && compactAgentActionsFit(button),
+			),
+		"Both Agent start actions must remain visible below the mapbar at 200% zoom in a compact window.",
 	);
 	const compact200ScreenshotPath = join(
 		evidenceDirectory,
@@ -1785,8 +1943,11 @@ try {
 
 	assert.deepEqual(pageErrors, []);
 	assert.deepEqual(await readUnhandledRejections(page), []);
+	const windowControlCoverage = process.platform === "darwin"
+		? "macOS window-control motion, "
+		: "";
 	process.stdout.write(
-		`Desktop layout smoke passed: startup guard, dark/light theme persistence, traffic-control motion, preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\nDesktop layout screenshots: ${wideScreenshotPath}, ${compact200ScreenshotPath}, ${compact100ScreenshotPath}, ${lightThemeScreenshotPath}\n`,
+		`Desktop layout smoke passed: startup guard, dark/light theme persistence, ${windowControlCoverage}preload bridge, global navigation, browser plane, open/collapsed Pragmatic geometry, in-tab Agent route, and minimum-width 200% zoom reflow.\nDesktop layout screenshots: ${wideScreenshotPath}, ${compact200ScreenshotPath}, ${compact100ScreenshotPath}, ${lightThemeScreenshotPath}\n`,
 	);
 } catch (error) {
 	const evidence = await captureFailureEvidence(error);

@@ -690,7 +690,7 @@ export function AgentWorkspace({
 
 	return (
 		<main
-			className="agent-workspace agent-universe-workspace"
+			className={`agent-workspace agent-universe-workspace${hasSystems ? "" : " is-empty"}`}
 			aria-labelledby="agent-workspace-title"
 			onKeyDown={handleKeyDown}
 		>
