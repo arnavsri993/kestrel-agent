@@ -5808,3 +5808,37 @@ No Windows or Linux Kestrel application package/hash, real-model workflow,
 Developer ID-signed install, upgrade/rollback, or canonical Mac cutover was
 verified by this run. No user profile, credential, or provider login was
 accessed or changed.
+
+## Current branch exact-head recheck — 2026-12-11
+
+At branch head `ba513aea1ca3420af37d5edc69a6de10c4133972`, CI run
+`48687322191` passed the native macOS renderer/Core and isolated-browsing
+checks, native Store install/toggle/restart, large Core transfers, packaged
+native CEF autofill, and the approval-gated action in the packaged native UI.
+The packaged arm64 desktop job also passed its full test suite, packaged
+autofill, restart recovery, layout checks, and deterministic browser-agent
+benchmarks. Windows and Ubuntu passed the Rust native components and Agent
+Core sidecar checks; neither job built or installed a Kestrel window host.
+CodeQL run `48687322114` passed. The only CI failure was `Native CEF security
+currency`.
+
+A fresh read of the official CEF index confirms CEF
+`158.0.7+g8900448` / Chromium `158.0.8127.108` is still the newest standard
+stable package for macOS arm64, Windows x64, and Linux x64. The official Chrome
+desktop Stable feed reports Chromium `159.0.8154.58` on Linux and
+`159.0.8154.59` on Windows/macOS, with 273 security fixes (6 Critical and 100
+High CVE entries). The CEF index has no Chromium 159 package for these targets;
+keep release packaging blocked pending a current CEF build or reviewed
+advisory-specific backport evidence.
+
+Visual inspection of the packaged Electron regression screenshots from this
+run shows the New Tab start field and the wide Agent pane. The compact 200%
+capture is only a 460-by-342 viewport image; it is useful as a layout probe but
+does not establish native CEF appearance or full-window usability at that
+scale. These screenshots are not evidence of an installed native app.
+
+The Mac candidate remains a disposable CI build, not an installation over
+`/Applications/Kestrel.app`. No Windows or Linux Kestrel package/hash,
+real-model workflow, signed update or rollback, or canonical Mac cutover was
+verified. No user profile, credential, or provider login was accessed or
+changed.
