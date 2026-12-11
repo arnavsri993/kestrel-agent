@@ -5765,3 +5765,46 @@ now recorded in the local PR branch and require an exact-head rerun. The
 workflow remains artifact-only because GitHub's configured default code
 scanning setup rejects advanced-workflow uploads; no CodeQL results are
 suppressed.
+
+## Exact-head native candidate and packaged baseline — 2026-12-11
+
+CI run `48649976384` completed at head
+`b752556b59ebcd218e7876008010bfd04b5f8449`. The macOS native Core job and the
+packaged arm64 desktop regression job passed, including the native renderer/Core
+and isolated-browsing checks, packaged autofill, restart recovery, and the
+approval-gated native browser action. The Windows and Ubuntu jobs passed their
+Rust/CEF component and Agent Core sidecar checks; they did not build or package
+a Kestrel window host. CodeQL run `48649976100` passed. CI is still failing its
+`Native CEF security currency` job: Chrome Stable is Chromium 159.0.8154.58/59,
+while the official CEF index has no Chromium 159 package for macOS arm64,
+Windows x64, or Linux x64. Keep release packaging blocked until the Chromium
+security gap is resolved.
+
+The macOS disposable candidate was measured on Darwin arm64, macOS 24.6.0. Its
+bundle SHA-256 was
+`bdb81fe24acd8dbdda29cf068c33b6e0784655a1c4f1e05e37d6c76a456a5a6b`. The
+receipt records 2,079 ms to the first visible window, 9,677 ms to the first
+usable tab, and process-tree RSS of 939,278,336 bytes at the first window and
+1,531,461,632 bytes at the first tab. It completed the packaged approved
+`browser.open-tab` action with a one-time visible approval, loaded one loopback
+fixture page, and passed its Core recovery and durable restart phases. The
+provider was the deterministic loopback fixture; this does not verify a real
+configured model. Its generated profile was removed and the candidate was not
+installed over `/Applications/Kestrel.app`.
+
+The same-runner packaged Electron benchmark artifact records Electron 43.8.1,
+`app.asar` SHA-256
+`58dc990109462efb3cd4a31fac434288a9c071b68089569df03840ec10ad4421`, 1,656 ms
+to its first window, 3,170 ms to its first usable tab, and process-tree RSS of
+578,289,664 bytes at the first window and 836,124,672 bytes at the first tab.
+For reference, the native candidate measured 1.26x the first-window time, 3.05x
+the first-tab time, 1.62x the first-window RSS, and 1.83x the first-tab RSS.
+Both measurements use the same OS runner and commit, but the native canary opens
+one loopback page after creating a conversation while the Electron benchmark
+runs a 50-workflow corpus. Treat this as indicative comparison evidence, not a
+matched workload; summed process RSS can double-count shared pages.
+
+No Windows or Linux Kestrel application package/hash, real-model workflow,
+Developer ID-signed install, upgrade/rollback, or canonical Mac cutover was
+verified by this run. No user profile, credential, or provider login was
+accessed or changed.
