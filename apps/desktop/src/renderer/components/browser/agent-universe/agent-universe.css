@@ -2360,7 +2360,7 @@
  * them behind the mapbar or the stage's overflow boundary. */
 @media (max-width: 520px) and (max-height: 420px) {
   .agent-universe-mapbar {
-    padding: 5px 8px;
+    padding: 0 8px;
   }
 
   .agent-universe-workspace.is-empty .agent-universe-map-actions {
@@ -2368,7 +2368,7 @@
   }
 
   .agent-universe-map-identity {
-    padding: 2px 7px;
+    padding: 0 7px;
   }
 
   .agent-universe-map-summary,
@@ -2386,7 +2386,7 @@
 
   .agent-universe-empty-state {
     position: absolute;
-    inset: 38px 8px 4px;
+    inset: 26px 8px 4px;
     align-content: start;
     justify-items: start;
     width: auto;
@@ -2403,21 +2403,21 @@
   }
 
   .agent-universe-empty-state h2 {
-    font-size: 13px;
-    line-height: 1.1;
+    font-size: 12px;
+    line-height: 1;
   }
 
   .agent-universe-empty-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+    gap: 1px;
     width: min(150px, 100%);
   }
 
   .agent-universe-empty-actions > .ui-button {
-    min-height: 24px;
-    padding: 2px 6px;
-    font-size: 11px;
+    min-height: 18px;
+    padding: 0 6px;
+    font-size: 10px;
   }
 }
 

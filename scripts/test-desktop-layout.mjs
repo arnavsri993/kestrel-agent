@@ -1790,6 +1790,10 @@ try {
 				.closest(".agent-universe-workspace")
 				?.querySelector(".agent-universe-mapbar")
 				?.getBoundingClientRect();
+			const heading = element
+				.closest(".agent-universe-empty-state")
+				?.querySelector("h2")
+				?.getBoundingClientRect();
 			const buttons = Array.from(element.querySelectorAll("button")).map(
 				(button) => {
 					const bounds = button.getBoundingClientRect();
@@ -1831,6 +1835,16 @@ try {
 							bottom: mapbar.bottom,
 						},
 						buttons,
+						heading: heading
+							? {
+								left: heading.left,
+								top: heading.top,
+								right: heading.right,
+								bottom: heading.bottom,
+								width: heading.width,
+								height: heading.height,
+							}
+							: null,
 					}
 				: null;
 		});
@@ -1843,6 +1857,13 @@ try {
 		compactAgentActions &&
 			compactAgentActionsFit(compactAgentActions) &&
 			!rectanglesIntersect(compactAgentActions, compactAgentActions.mapbar) &&
+			compactAgentActions.heading?.width > 0 &&
+			compactAgentActions.heading?.height > 0 &&
+			compactAgentActionsFit(compactAgentActions.heading) &&
+			!rectanglesIntersect(
+				compactAgentActions.heading,
+				compactAgentActions.mapbar,
+			) &&
 			compactAgentActions.buttons.length === 2 &&
 			compactAgentActions.buttons[0].label === "Create an agent" &&
 			compactAgentActions.buttons[1].label === "Start a task" &&
